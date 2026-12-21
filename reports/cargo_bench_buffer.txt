@@ -1,0 +1,44 @@
+warning: linker stderr: D:/app/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../x86_64-w64-mingw32/bin/ld.exe: .rsrc merge failure: multiple non-default manifests
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `edit` (bin "edit") generated 1 warning
+warning: `edit` (bench "lib") generated 1 warning (1 duplicate)
+    Finished `bench` profile [optimized + debuginfo] target(s) in 0.11s
+     Running benches\lib.rs (target\release\deps\lib-dc68333635ca0037.exe)
+Gnuplot not found, using plotters backend
+Benchmarking buffer/GapBuffer/rustcode
+Benchmarking buffer/GapBuffer/rustcode: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 8.2s, enable flat sampling, or reduce sample count to 50.
+Benchmarking buffer/GapBuffer/rustcode: Collecting 100 samples in estimated 8.2197 s (5050 iterations)
+Benchmarking buffer/GapBuffer/rustcode: Analyzing
+buffer/GapBuffer/rustcode
+                        time:   [1.7048 ms 1.7747 ms 1.8439 ms]
+                        change: [+29.667% +34.096% +39.737%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+Benchmarking buffer/TextBuffer/rustcode
+Benchmarking buffer/TextBuffer/rustcode: Warming up for 3.0000 s
+Benchmarking buffer/TextBuffer/rustcode: Collecting 100 samples in estimated 7.3830 s (300 iterations)
+Benchmarking buffer/TextBuffer/rustcode: Analyzing
+buffer/TextBuffer/rustcode
+                        time:   [24.260 ms 25.067 ms 25.901 ms]
+                        change: [+18.587% +22.713% +27.204%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking buffer/TextBuffer/write_file/normalized
+Benchmarking buffer/TextBuffer/write_file/normalized: Warming up for 3.0000 s
+Benchmarking buffer/TextBuffer/write_file/normalized: Collecting 100 samples in estimated 5.1342 s (101k iterations)
+Benchmarking buffer/TextBuffer/write_file/normalized: Analyzing
+buffer/TextBuffer/write_file/normalized
+                        time:   [49.059 µs 51.277 µs 53.762 µs]
+                        thrpt:  [1.1298 GiB/s 1.1845 GiB/s 1.2381 GiB/s]
+                 change:
+                        time:   [+11.282% +16.339% +21.043%] (p = 0.00 < 0.05)
+                        thrpt:  [−17.385% −14.044% −10.138%]
+                        Performance has regressed.
+Found 8 outliers among 100 measurements (8.00%)
+  4 (4.00%) high mild
+  4 (4.00%) high severe
+

@@ -1,0 +1,106 @@
+warning: linker stderr: D:/app/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../x86_64-w64-mingw32/bin/ld.exe: .rsrc merge failure: multiple non-default manifests
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `edit` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src\lib.rs (target\debug\deps\edit-111051ff3380fdc8.exe)
+
+running 94 tests
+test buffer::navigation::test::test_word_navigation ... ok
+test base64::tests::test_basic ... ok
+test buffer::navigation::test::test_word_navigation_split_newline ... ok
+test buffer::navigation::test::test_word_select ... ok
+test buffer::tests::test_undo_redo_automatic_final_newline ... ok
+test buffer::tests::test_joining_edits_preserve_invalid_utf8 ... ok
+test buffer::tests::test_empty_edits_preserve_redo ... ok
+test buffer::tests::test_backspace_unindents_across_lines_in_one_undo ... ok
+test buffer::tests::test_undo_redo_branching ... ok
+test buffer::tests::test_undo_redo_after_cursor_movement ... ok
+test buffer::tests::test_changing_newline_format_discards_redo ... ok
+test buffer::tests::test_replace_all_zero_width ... ok
+test buffer::tests::test_replace_one_zero_width ... ok
+test buffer::tests::test_replace_at_end_wraps_to_first_match ... ok
+test buffer::tests::test_undo_redo_group_changes_wrap_width ... ok
+test buffer::tests::test_undo_redo_line_paste_after_typing ... ok
+test buffer::tests::test_undo_redo_indentation ... ok
+test buffer::tests::test_undo_redo_multiple_steps ... ok
+test buffer::tests::test_replace_all_at_end_of_text ... ok
+test float::tests::cross_check_stdlib ... ok
+test float::tests::decimals ... ok
+test float::tests::errors ... ok
+test float::tests::integers ... ok
+test float::tests::many_digits ... ok
+test float::tests::scientific ... ok
+test icu::tests::init ... ignored
+test float::tests::special_values ... ok
+test icu::tests::test_compare_strings_ascii ... ok
+test buffer::tests::test_undo_redo_move_lines ... ok
+test json::tests::test_array ... ok
+test json::tests::test_bool ... ok
+test json::tests::test_comments ... ok
+test buffer::tests::test_undo_redo_uses_current_layout ... ok
+test json::tests::test_control_chars ... ok
+test json::tests::test_max_depth ... ok
+test json::tests::test_invalid_json ... ok
+test json::tests::test_nested ... ok
+test json::tests::test_null ... ok
+test json::tests::test_number ... ok
+test json::tests::test_object ... ok
+test json::tests::test_string ... ok
+test buffer::tests::test_newline_format_interleaves_with_text_history ... ok
+test json::tests::test_trailing_comma ... ok
+test json::tests::test_unicode ... ok
+test oklab::tests::test_blending ... ok
+test oklab::tests::test_channels ... ok
+test path::tests::test_expand_windows ... ok
+test path::tests::test_windows ... ok
+test simd::lines_bwd::test::seeks_to_start ... ok
+test simd::memchr2::tests::test_basic ... ok
+test simd::memchr2::tests::test_empty ... ok
+test simd::memchr2::tests::test_page_boundary ... ok
+test simd::memchr2::tests::test_with_offset ... ok
+test simd::memset::tests::test_memset_alignment ... ok
+test simd::memset::tests::test_memset_large ... ok
+test simd::memset::tests::test_memset_empty ... ok
+test buffer::tests::test_joining_edits_preserve_word_navigation ... ok
+test simd::memset::tests::test_memset_signed_types ... ok
+test simd::memset::tests::test_memset_small ... ok
+test simd::memset::tests::test_memset_single ... ok
+test simd::memset::tests::test_memset_usize_isize ... ok
+test simd::memset::tests::test_memset_various_values ... ok
+test unicode::measurement::test::test_any_wrap ... ok
+test unicode::measurement::test::test_any_wrap_wide ... ok
+test unicode::measurement::test::test_crlf ... ok
+test unicode::measurement::test::test_exact_wrap ... ok
+test unicode::measurement::test::test_force_wrap ... ok
+test unicode::measurement::test::test_force_wrap_column ... ok
+test unicode::measurement::test::test_force_wrap_wide ... ok
+test unicode::measurement::test::test_measure_forward_chunk_boundaries ... ok
+test simd::lines_bwd::test::pseudo_fuzz ... ok
+test unicode::measurement::test::test_measure_forward_clipped_wide_char ... ok
+test unicode::measurement::test::test_measure_forward_newline_start ... ok
+test unicode::measurement::test::test_measure_forward_tabs ... ok
+test unicode::measurement::test::test_strip_newline ... ok
+test unicode::measurement::test::test_measure_forward_word_wrap_resume ... ok
+test buffer::tests::test_undo_redo_typing_run ... ok
+test unicode::measurement::test::test_measure_forward_word_wrap ... ok
+test simd::lines_fwd::test::pseudo_fuzz ... ok
+test unicode::measurement::test::test_wrap_tab ... ok
+test buffer::tests::test_undo_redo_multiline_replacement_with_wrapping ... ok
+test unicode::measurement::test::test_wrapped_cursor_can_seek_backward ... ok
+test unicode::sanitize::tests::test_sanitize_control_chars ... ok
+test unicode::tests::test_graphemes_may_join ... ok
+test unicode::utf8::tests::test_utf8_decode_last ... ok
+test unicode::utf8::tests::test_utf8_chars_next ... ok
+test buffer::tests::test_undo_redo_overtype ... ok
+test buffer::tests::test_undo_redo_selection_replacement ... ok
+test buffer::tests::test_undo_redo_replace_all ... ok
+test buffer::tests::test_undo_redo_joining_insertions_at_both_edges ... ok
+test buffer::tests::test_undo_redo_joining_replacements_with_wrapping ... ok
+test buffer::tests::test_undo_redo_newline_format ... ok
+test buffer::tests::test_undo_redo_deletion_run ... ok
+test buffer::tests::test_undo_redo_joining_deletions ... ok
+
+test result: ok. 93 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.03s
+

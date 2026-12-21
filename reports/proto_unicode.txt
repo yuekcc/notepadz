@@ -1,0 +1,2 @@
+unicode table lookup: bytes=3270 runes=2110 iters=2000 time=24.824 ms ns/lookup=5.88 text=251.2 MiB/s acc=16275360000
+table size: 17688 bytes (stage0 544*u16 + stage1 2355*u16 + stage2 4079*u16 + stage3 1752*u16 + join rules)

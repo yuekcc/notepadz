@@ -1,0 +1,1 @@
+cui_code_editor bench frames=200 cpu_ms_per_frame=5.9375 wall_ms_per_frame=8.6275 working_set_mb=21.09 peak_working_set_mb=21.20 buf_cap_bytes=8388608
