@@ -3,15 +3,127 @@ package main
 import cui "../cui"
 import ec "../edit_core"
 
-TOOLBAR_H :: f32(36)
-STATUS_H :: f32(24)
+MENU_H :: f32(30)
+STATUS_H :: f32(26)
 FIND_ROW_H :: f32(32)
 PAD_X :: f32(8)
-PAD_Y :: f32(6)
 FONT_SIZE :: f32(13)
-ROW_H :: f32(19)
-BTN_W :: f32(50)
-BTN_GAP :: f32(5)
+STATUS_FONT_SIZE :: f32(13)
+MENU_FONT_SIZE :: f32(13)
+MENU_ITEM_H :: f32(28)
+ROW_H :: f32(20)
+PICKER_ROW_H :: f32(24)
+PICKER_MENU_ROW_H :: f32(26)
+PICKER_INDENT_ROW_H :: f32(28)
+
+Menu_Kind :: enum u8 {
+    None,
+    File,
+    Edit,
+    View,
+    Help,
+}
+
+Menu_Action :: enum u8 {
+    None,
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Quit,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Find,
+    Replace,
+    SelectAll,
+    ToggleWrap,
+    About,
+}
+
+Picker_Kind :: enum u8 {
+    None,
+    Language,
+    LineEnding,
+    Encoding,
+    Indent,
+}
+
+@(private)
+ENCODING_NAMES := [?]string{
+    "UTF-8",
+    "UTF-8 BOM",
+    "UTF-16LE",
+    "UTF-16BE",
+    "UTF-32LE",
+    "UTF-32BE",
+    "GB18030",
+}
+
+MenuItem :: struct {
+    label: string,
+    shortcut: string,
+    action: Menu_Action,
+}
+
+@(private)
+MENU_FILE_ITEMS := [?]MenuItem{
+    {"新建", "Ctrl+N", .New},
+    {"打开(O)", "Ctrl+O", .Open},
+    {"保存(S)", "Ctrl+S", .Save},
+    {"另存为(A)", "Ctrl+Shift+S", .SaveAs},
+    {"退出(X)", "Ctrl+Q", .Quit},
+}
+
+@(private)
+MENU_EDIT_ITEMS := [?]MenuItem{
+    {"撤销(U)", "Ctrl+Z", .Undo},
+    {"重做(R)", "Ctrl+Y", .Redo},
+    {"剪切(T)", "Ctrl+X", .Cut},
+    {"复制(C)", "Ctrl+C", .Copy},
+    {"粘贴(P)", "Ctrl+V", .Paste},
+    {"查找(F)", "Ctrl+F", .Find},
+    {"替换(L)", "Ctrl+R", .Replace},
+    {"全选(A)", "Ctrl+A", .SelectAll},
+}
+
+@(private)
+MENU_VIEW_ITEMS := [?]MenuItem{
+    {"自动换行(W)", "Alt+Z", .ToggleWrap},
+}
+
+@(private)
+MENU_HELP_ITEMS := [?]MenuItem{
+    {"关于(A)", "", .About},
+}
+
+menu_items :: proc "contextless" (menu: Menu_Kind) -> []MenuItem {
+    switch menu {
+    case .File: return MENU_FILE_ITEMS[:]
+    case .Edit: return MENU_EDIT_ITEMS[:]
+    case .View: return MENU_VIEW_ITEMS[:]
+    case .Help: return MENU_HELP_ITEMS[:]
+    case .None:
+    }
+    return nil
+}
+
+menu_title :: proc "contextless" (menu: Menu_Kind) -> string {
+    switch menu {
+    case .File: return "文件(F)"
+    case .Edit: return "编辑(E)"
+    case .View: return "视图(V)"
+    case .Help: return "帮助(H)"
+    case .None:
+    }
+    return ""
+}
+
+menu_kind_at :: proc "contextless" (i: int) -> Menu_Kind {
+    return Menu_Kind(u8(i + 1))
+}
 
 Token_Render :: struct {
     start, end: int,
@@ -54,6 +166,8 @@ GUI :: struct {
     pending_scroll: f32,
     status_buf: [256]u8,
     status_len: int,
+    status_right_buf: [512]u8,
+    status_right_len: int,
     title_buf: [512]u8,
     title_len: int,
     render_text: [dynamic]u8,
@@ -66,24 +180,54 @@ GUI :: struct {
     dragging: bool,
     title_prev: [512]u8,
     title_prev_len: int,
+    menu_open: Menu_Kind,
+    about_open: bool,
+    mouse_x, mouse_y: f32,
+    picker: Picker_Kind,
+    picker_scroll: int,
+    picker_selected: int,
+    tabs_selected: bool,
+    tab_size: int,
+    lang_auto: bool,
+    status_rects: [4]cui.CUI_Rect,
 }
 
 Paint_Colors :: struct {
-    bg, surface, raised, fg, secondary, muted, border, accent, accent_subtle: cui.CUI_Color,
+    bg, active_line, fg, secondary, muted: cui.CUI_Color,
+    line_no, line_no_active, selection, cursor: cui.CUI_Color,
+    menu_bg, menu_fg, menu_sel, menu_sel_fg: cui.CUI_Color,
+    menu_drop, menu_border, status_bg, status_fg: cui.CUI_Color,
+    find_bg, field_bg, field_border, border: cui.CUI_Color,
+    panel_bg, panel_border: cui.CUI_Color,
     syntax: [13]cui.CUI_Color,
 }
 
 paint_colors :: proc "contextless" (ui: ^cui.CUI_Ctx) -> Paint_Colors {
+    _ = ui
     c: Paint_Colors
-    c.bg = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_BACKGROUND))
-    c.surface = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_SURFACE))
-    c.raised = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_SURFACE_RAISED))
-    c.fg = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_FOREGROUND))
-    c.secondary = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_TEXT_SECONDARY))
-    c.muted = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_TEXT_MUTED))
-    c.border = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_BORDER))
-    c.accent = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_ACCENT))
-    c.accent_subtle = cui.cui_color_of(ui, cui.cui_color_token(cui.CUI_TOKEN_ACCENT_SUBTLE))
+    c.bg = cui.CUI_Color{0x16, 0x16, 0x17, 0xFF}
+    c.active_line = cui.CUI_Color{0x43, 0x44, 0x45, 0xFF}
+    c.fg = cui.CUI_Color{0xE6, 0xE6, 0xE6, 0xFF}
+    c.secondary = cui.CUI_Color{0xC8, 0xC8, 0xC8, 0xFF}
+    c.muted = cui.CUI_Color{0x8A, 0x8A, 0x8A, 0xFF}
+    c.line_no = cui.CUI_Color{0xA8, 0xA8, 0xA8, 0xFF}
+    c.line_no_active = cui.CUI_Color{0xE0, 0xE0, 0xE0, 0xFF}
+    c.selection = cui.CUI_Color{0x26, 0x4F, 0x78, 0xFF}
+    c.cursor = cui.CUI_Color{0xD4, 0xD4, 0xD4, 0xFF}
+    c.menu_bg = cui.CUI_Color{0x2D, 0x55, 0x6B, 0xFF}
+    c.menu_fg = cui.CUI_Color{0xF2, 0xF5, 0xF7, 0xFF}
+    c.menu_sel = cui.CUI_Color{0x8E, 0xC4, 0x3D, 0xFF}
+    c.menu_sel_fg = cui.CUI_Color{0x16, 0x16, 0x17, 0xFF}
+    c.menu_drop = cui.CUI_Color{0x46, 0x48, 0x48, 0xFF}
+    c.menu_border = cui.CUI_Color{0xB8, 0xB8, 0xB8, 0xFF}
+    c.status_bg = cui.CUI_Color{0x2D, 0x55, 0x6B, 0xFF}
+    c.status_fg = cui.CUI_Color{0xFF, 0xFF, 0xFF, 0xFF}
+    c.find_bg = cui.CUI_Color{0x24, 0x25, 0x26, 0xFF}
+    c.field_bg = cui.CUI_Color{0x16, 0x16, 0x17, 0xFF}
+    c.field_border = cui.CUI_Color{0x6A, 0x6A, 0x6A, 0xFF}
+    c.border = cui.CUI_Color{0x4A, 0x4A, 0x4A, 0xFF}
+    c.panel_bg = cui.CUI_Color{0x46, 0x48, 0x48, 0xFF}
+    c.panel_border = cui.CUI_Color{0xC8, 0xC8, 0xC8, 0xFF}
     c.syntax[ec.Highlight_Kind.Text] = c.fg
     c.syntax[ec.Highlight_Kind.Comment] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
     c.syntax[ec.Highlight_Kind.String] = cui.CUI_Color{0x9E, 0xCE, 0x6A, 0xFF}
@@ -107,6 +251,15 @@ draw_text_bytes :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, x
 
 draw_text_lit :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, x, y: f32, color: cui.CUI_Color, s: string) {
     draw_text_bytes(ui, font, size, x, y, color, transmute([]u8)s)
+}
+
+bytes_width :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, bytes: []u8) -> f32 {
+    if len(bytes) == 0 do return 0
+    return cui.cui_measure_text(ui, font, size, cast(cstring)raw_data(bytes), i32(len(bytes))).width
+}
+
+text_width :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, s: string) -> f32 {
+    return bytes_width(ui, font, size, transmute([]u8)s)
 }
 
 int_bytes :: proc "contextless" (buf: []u8, pos: int, v: int) -> int {
@@ -149,9 +302,54 @@ append_lit :: proc "contextless" (buf: []u8, pos: int, s: string) -> int {
     return append_bytes(buf, pos, transmute([]u8)s)
 }
 
-toolbar_btn_rect :: proc "contextless" (i: int, vw: f32) -> cui.CUI_Rect {
-    x := vw - 12 - f32(6 - i) * (BTN_W + BTN_GAP)
-    return cui.CUI_Rect{x, 6, BTN_W, 24}
+menu_title_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f32) -> cui.CUI_Rect {
+    x: f32 = 8
+    for i in 0 ..< 4 {
+        m := menu_kind_at(i)
+        label := menu_title(m)
+        w := text_width(ui, cui.CUI_FONT_MEDIUM, MENU_FONT_SIZE, label) + 24
+        if m == menu {
+            return cui.CUI_Rect{x, 0, w, MENU_H}
+        }
+        x += w
+    }
+    return cui.CUI_Rect{}
+}
+
+menu_dropdown_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f32) -> cui.CUI_Rect {
+    tr := menu_title_rect(ui, menu, vw)
+    items := menu_items(menu)
+    w: f32 = 190
+    for item in items {
+        need := text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, item.label) + 24 + 12
+        if len(item.shortcut) > 0 {
+            need += text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, item.shortcut) + 24
+        }
+        if need > w do w = need
+    }
+    h := f32(8) + f32(len(items)) * MENU_ITEM_H + f32(6)
+    return cui.CUI_Rect{tr.x, MENU_H, w, h}
+}
+
+menu_item_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, index: int, vw: f32) -> cui.CUI_Rect {
+    dr := menu_dropdown_rect(ui, menu, vw)
+    return cui.CUI_Rect{dr.x + 1, dr.y + 4 + f32(index) * MENU_ITEM_H, dr.w - 2, MENU_ITEM_H}
+}
+
+menu_hit_title :: proc "contextless" (ui: ^cui.CUI_Ctx, vw: f32, x, y: f32) -> int {
+    if y < 0 || y >= MENU_H do return -1
+    for i in 0 ..< 4 {
+        if in_rect(menu_title_rect(ui, menu_kind_at(i), vw), x, y) do return i
+    }
+    return -1
+}
+
+menu_hit_item :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f32, x, y: f32) -> int {
+    items := menu_items(menu)
+    for _, i in items {
+        if in_rect(menu_item_rect(ui, menu, i, vw), x, y) do return i
+    }
+    return -1
 }
 
 find_panel_height :: proc "contextless" (g: ^GUI) -> f32 {
@@ -161,8 +359,8 @@ find_panel_height :: proc "contextless" (g: ^GUI) -> f32 {
 
 find_field_rect :: proc "contextless" (g: ^GUI, vw: f32, index: int) -> cui.CUI_Rect {
     y := f32(4) + (index == 1 ? FIND_ROW_H : 0)
-    x := f32(62)
-    w := vw - 62 - 170
+    x := f32(64)
+    w := vw - 64 - 190
     if w < 80 do w = 80
     return cui.CUI_Rect{x, y, w, 24}
 }
@@ -170,13 +368,13 @@ find_field_rect :: proc "contextless" (g: ^GUI, vw: f32, index: int) -> cui.CUI_
 find_btn_rect :: proc "contextless" (g: ^GUI, vw: f32, which: int) -> cui.CUI_Rect {
     y0 := f32(4)
     switch which {
-    case 0: return cui.CUI_Rect{vw - 230, y0, 34, 24} // Aa
-    case 1: return cui.CUI_Rect{vw - 190, y0, 30, 24} // W
-    case 2: return cui.CUI_Rect{vw - 154, y0, 34, 24} // .*
-    case 3: return cui.CUI_Rect{vw - 112, y0, 48, 24} // Next
-    case 4: return cui.CUI_Rect{vw - 58, y0, 50, 24}  // Close
-    case 5: return cui.CUI_Rect{vw - 178, y0 + FIND_ROW_H, 74, 24} // Replace
-    case 6: return cui.CUI_Rect{vw - 98, y0 + FIND_ROW_H, 90, 24}  // All
+    case 0: return cui.CUI_Rect{vw - 238, y0, 34, 24} // Aa
+    case 1: return cui.CUI_Rect{vw - 200, y0, 30, 24} // W
+    case 2: return cui.CUI_Rect{vw - 166, y0, 34, 24} // .*
+    case 3: return cui.CUI_Rect{vw - 126, y0, 52, 24} // Next
+    case 4: return cui.CUI_Rect{vw - 70, y0, 60, 24}  // Close
+    case 5: return cui.CUI_Rect{vw - 150, y0 + FIND_ROW_H, 74, 24} // Replace
+    case 6: return cui.CUI_Rect{vw - 70, y0 + FIND_ROW_H, 60, 24}  // All
     }
     return cui.CUI_Rect{}
 }
@@ -185,54 +383,181 @@ in_rect :: proc "contextless" (r: cui.CUI_Rect, x, y: f32) -> bool {
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
+about_rect :: proc "contextless" (vp: cui.CUI_Vec2) -> cui.CUI_Rect {
+    w := f32(480)
+    h := f32(230)
+    return cui.CUI_Rect{(vp.x - w) * 0.5, (vp.y - h) * 0.5, w, h}
+}
+
+about_ok_rect :: proc "contextless" (vp: cui.CUI_Vec2) -> cui.CUI_Rect {
+    ar := about_rect(vp)
+    return cui.CUI_Rect{ar.x + ar.w * 0.5 - 42, ar.y + ar.h - 58, 84, 28}
+}
+
+draw_centered_text :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, cx, y: f32, color: cui.CUI_Color, s: string) {
+    w := text_width(ui, font, size, s)
+    draw_text_lit(ui, font, size, cx - w * 0.5, y, color, s)
+}
+
+picker_item_count :: proc "contextless" (kind: Picker_Kind) -> int {
+    switch kind {
+    case .Language: return len(ec.LANGUAGE_DEFS) + 2
+    case .LineEnding: return 2
+    case .Encoding: return len(ENCODING_NAMES)
+    case .Indent: return 8
+    case .None:
+    }
+    return 0
+}
+
+picker_item_label :: proc "contextless" (kind: Picker_Kind, index: int) -> string {
+    switch kind {
+    case .Language:
+        if index == 0 do return "自动检测"
+        if index == 1 do return "Plain Text"
+        return language_label(ec.LANGUAGE_DEFS[index - 2].id)
+    case .LineEnding:
+        return index == 0 ? "LF" : "CRLF"
+    case .Encoding:
+        if index >= 0 && index < len(ENCODING_NAMES) do return ENCODING_NAMES[index]
+        return ""
+    case .Indent:
+        return ""
+    case .None:
+        return ""
+    }
+    return ""
+}
+
+picker_row_h :: proc "contextless" (kind: Picker_Kind) -> f32 {
+    return kind == .Language ? PICKER_ROW_H : PICKER_MENU_ROW_H
+}
+
+picker_panel_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, kind: Picker_Kind, vp: cui.CUI_Vec2) -> cui.CUI_Rect {
+    _ = ui
+    switch kind {
+    case .Language:
+        w := vp.x - 80
+        if w > 980 do w = 980
+        if w < 280 do w = vp.x - 20
+        h := vp.y - MENU_H - STATUS_H - 40
+        if h > 760 do h = 760
+        if h < 160 do h = 160
+        return cui.CUI_Rect{(vp.x - w) * 0.5, MENU_H + 10, w, h}
+    case .Encoding:
+        w := f32(200)
+        h := f32(10) + f32(len(ENCODING_NAMES)) * PICKER_MENU_ROW_H + f32(8)
+        x := min(max(g.status_rects[2].x - 16, 8), vp.x - w - 8)
+        return cui.CUI_Rect{x, vp.y - STATUS_H - h - 4, w, h}
+    case .LineEnding:
+        w := f32(150)
+        h := f32(10) + f32(2) * PICKER_MENU_ROW_H + f32(8)
+        x := min(max(g.status_rects[1].x - 16, 8), vp.x - w - 8)
+        return cui.CUI_Rect{x, vp.y - STATUS_H - h - 4, w, h}
+    case .Indent:
+        w := f32(250)
+        h := f32(10) + f32(8) * PICKER_INDENT_ROW_H + f32(8)
+        x := min(max(g.status_rects[3].x - 30, 8), vp.x - w - 8)
+        return cui.CUI_Rect{x, vp.y - STATUS_H - h - 4, w, h}
+    case .None:
+        return cui.CUI_Rect{}
+    }
+    return cui.CUI_Rect{}
+}
+
+picker_list_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI) -> cui.CUI_Rect {
+    p := picker_panel_rect(ui, g, g.picker, g.viewport)
+    if g.picker == .Language {
+        return cui.CUI_Rect{p.x + 16, p.y + 46, p.w - 32, p.h - 58}
+    }
+    return cui.CUI_Rect{p.x + 4, p.y + 4, p.w - 8, p.h - 8}
+}
+
+picker_visible_rows :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI) -> int {
+    if g.picker == .Indent do return 8
+    lr := picker_list_rect(ui, g)
+    row_h := picker_row_h(g.picker)
+    n := int(lr.h / row_h)
+    if n < 1 do n = 1
+    return n
+}
+
+picker_max_scroll :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI) -> int {
+    if g.picker != .Language do return 0
+    return max(picker_item_count(.Language) - picker_visible_rows(ui, g), 0)
+}
+
+picker_item_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, index: int) -> cui.CUI_Rect {
+    lr := picker_list_rect(ui, g)
+    row := index - (g.picker == .Language ? g.picker_scroll : 0)
+    row_h := picker_row_h(g.picker)
+    return cui.CUI_Rect{lr.x, lr.y + f32(row) * row_h, lr.w, row_h - 2}
+}
+
+picker_item_at :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, mx, my: f32) -> int {
+    lr := picker_list_rect(ui, g)
+    if !in_rect(lr, mx, my) do return -1
+    row_h := picker_row_h(g.picker)
+    row := int((my - lr.y) / row_h)
+    if row < 0 || row >= picker_visible_rows(ui, g) do return -1
+    index := row + (g.picker == .Language ? g.picker_scroll : 0)
+    if index < 0 || index >= picker_item_count(g.picker) do return -1
+    return index
+}
+
+indent_choice_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, which: int) -> cui.CUI_Rect {
+    p := picker_panel_rect(ui, g, .Indent, g.viewport)
+    return cui.CUI_Rect{p.x + 8, p.y + 8 + f32(which) * PICKER_INDENT_ROW_H, p.w * 0.48, PICKER_INDENT_ROW_H}
+}
+
+indent_size_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, value: int) -> cui.CUI_Rect {
+    p := picker_panel_rect(ui, g, .Indent, g.viewport)
+    x := p.x + p.w * 0.52
+    return cui.CUI_Rect{x, p.y + 8 + f32(value - 1) * PICKER_INDENT_ROW_H, p.w - (x - p.x) - 8, PICKER_INDENT_ROW_H}
+}
+
 paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     g_ptr := (cast(^rawptr)user)^
     g := cast(^GUI)g_ptr
     col := paint_colors(ui)
     cui.cui_draw_rect(ui, rect, cui.cui_corners_all(0), col.bg)
 
-    // toolbar
-    tb := cui.CUI_Rect{rect.x, rect.y, rect.w, TOOLBAR_H}
-    cui.cui_draw_rect(ui, tb, cui.cui_corners_all(0), col.surface)
-    cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, rect.y + TOOLBAR_H - 1, rect.w, 1}, cui.cui_corners_all(0), col.border)
-    draw_text_bytes(ui, cui.CUI_FONT_MEDIUM, 13, rect.x + 12, rect.y + 10, col.fg, g.title_buf[:g.title_len])
-    labels := []string{"Open", "Save", "Undo", "Redo", "Find", "Wrap"}
-    for i in 0 ..< 6 {
-        r := toolbar_btn_rect(i, rect.w)
-        r.x += rect.x
-        r.y += rect.y
-        bg := col.raised
-        if i == 5 && g.wrap_enabled do bg = col.accent_subtle
-        cui.cui_draw_rect(ui, r, cui.cui_corners_all(6), bg)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 12, r.x + 8, r.y + 5, col.fg, labels[i])
+    // menu bar
+    mb := cui.CUI_Rect{rect.x, rect.y, rect.w, MENU_H}
+    cui.cui_draw_rect(ui, mb, cui.cui_corners_all(0), col.menu_bg)
+    for i in 0 ..< 4 {
+        mk := menu_kind_at(i)
+        tr := menu_title_rect(ui, mk, rect.w)
+        tr.x += rect.x
+        tr.y += rect.y
+        fg := col.menu_fg
+        if g.menu_open == mk {
+            cui.cui_draw_rect(ui, tr, cui.cui_corners_all(0), col.menu_sel)
+            fg = col.menu_sel_fg
+        }
+        draw_text_lit(ui, cui.CUI_FONT_MEDIUM, MENU_FONT_SIZE, tr.x + 10, tr.y + 6, fg, menu_title(mk))
     }
 
     // find bar
     if g.find_open {
-        fy := rect.y + TOOLBAR_H
+        fy := rect.y + MENU_H
         fh := find_panel_height(g)
         fr := cui.CUI_Rect{rect.x, fy, rect.w, fh}
-        cui.cui_draw_rect(ui, fr, cui.cui_corners_all(0), col.raised)
+        cui.cui_draw_rect(ui, fr, cui.cui_corners_all(0), col.find_bg)
         cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, fy + fh - 1, rect.w, 1}, cui.cui_corners_all(0), col.border)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, fy + 8, col.secondary, "Find:")
+        draw_text_lit(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, fy + 8, col.secondary, "查找:")
         f0 := find_field_rect(g, rect.w, 0)
         f0.x += rect.x
         f0.y += fy
-        cui.cui_draw_rect(ui, f0, cui.cui_corners_all(6), col.bg)
-        if g.focus_field == 1 {
-            cui.cui_draw_rect_border(ui, f0, cui.cui_corners_all(6), col.bg, col.accent, 1)
-        }
-        draw_text_bytes(ui, cui.CUI_FONT_MONO, 12, f0.x + 6, f0.y + 5, col.fg, g.pattern[:])
+        cui.cui_draw_rect_border(ui, f0, cui.cui_corners_all(0), col.field_bg, g.focus_field == 1 ? col.menu_sel : col.field_border, 1)
+        draw_text_bytes(ui, cui.CUI_FONT_MONO, 12, f0.x + 6, f0.y + 4, col.fg, g.pattern[:])
         if g.replace_open {
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, fy + FIND_ROW_H + 8, col.secondary, "Replace:")
+            draw_text_lit(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, fy + FIND_ROW_H + 8, col.secondary, "替换:")
             f1 := find_field_rect(g, rect.w, 1)
             f1.x += rect.x
             f1.y += fy
-            cui.cui_draw_rect(ui, f1, cui.cui_corners_all(6), col.bg)
-            if g.focus_field == 2 {
-                cui.cui_draw_rect_border(ui, f1, cui.cui_corners_all(6), col.bg, col.accent, 1)
-            }
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, 12, f1.x + 6, f1.y + 5, col.fg, g.replacement[:])
+            cui.cui_draw_rect_border(ui, f1, cui.cui_corners_all(0), col.field_bg, g.focus_field == 2 ? col.menu_sel : col.field_border, 1)
+            draw_text_bytes(ui, cui.CUI_FONT_MONO, 12, f1.x + 6, f1.y + 4, col.fg, g.replacement[:])
         }
         toggles := []string{"Aa", "W", ".*"}
         for i in 0 ..< 3 {
@@ -240,31 +565,32 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
             r.x += rect.x
             r.y += fy
             active := (i == 0 && g.opts.match_case) || (i == 1 && g.opts.whole_word) || (i == 2 && g.opts.use_regex)
-            bg := active ? col.accent_subtle : col.surface
-            cui.cui_draw_rect(ui, r, cui.cui_corners_all(5), bg)
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, r.x + 7, r.y + 5, col.fg, toggles[i])
+            bg := active ? col.menu_sel : col.menu_drop
+            fg := active ? col.menu_sel_fg : col.menu_fg
+            cui.cui_draw_rect(ui, r, cui.cui_corners_all(0), bg)
+            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, r.x + 7, r.y + 5, fg, toggles[i])
         }
         bnext := find_btn_rect(g, rect.w, 3)
         bnext.x += rect.x
         bnext.y += fy
-        cui.cui_draw_rect(ui, bnext, cui.cui_corners_all(5), col.accent)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 11, bnext.x + 8, bnext.y + 5, cui.CUI_Color{255, 255, 255, 255}, "Next")
+        cui.cui_draw_rect(ui, bnext, cui.cui_corners_all(0), col.menu_sel)
+        draw_text_lit(ui, cui.CUI_FONT_BODY, 11, bnext.x + 9, bnext.y + 5, col.menu_sel_fg, "下一个")
         bclose := find_btn_rect(g, rect.w, 4)
         bclose.x += rect.x
         bclose.y += fy
-        cui.cui_draw_rect(ui, bclose, cui.cui_corners_all(5), col.surface)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 11, bclose.x + 7, bclose.y + 5, col.fg, "Close")
+        cui.cui_draw_rect(ui, bclose, cui.cui_corners_all(0), col.menu_drop)
+        draw_text_lit(ui, cui.CUI_FONT_BODY, 11, bclose.x + 9, bclose.y + 5, col.menu_fg, "关闭")
         if g.replace_open {
             br := find_btn_rect(g, rect.w, 5)
             br.x += rect.x
             br.y += fy
-            cui.cui_draw_rect(ui, br, cui.cui_corners_all(5), col.raised)
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, br.x + 7, br.y + 5, col.fg, "Replace")
+            cui.cui_draw_rect(ui, br, cui.cui_corners_all(0), col.menu_drop)
+            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, br.x + 12, br.y + 5, col.menu_fg, "替换")
             ba := find_btn_rect(g, rect.w, 6)
             ba.x += rect.x
             ba.y += fy
-            cui.cui_draw_rect(ui, ba, cui.cui_corners_all(5), col.raised)
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, ba.x + 18, ba.y + 5, col.fg, "All")
+            cui.cui_draw_rect(ui, ba, cui.cui_corners_all(0), col.menu_drop)
+            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, ba.x + 7, ba.y + 5, col.menu_fg, "全部")
         }
     }
 
@@ -275,24 +601,28 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     cui.cui_draw_rect(ui, er, cui.cui_corners_all(0), col.bg)
     cui.cui_push_clip(ui, er)
     code_left := er.x + f32(g.margin_cols) * g.cell_w
-    gutter_x := er.x + f32(g.margin_cols - 2) * g.cell_w
-    cui.cui_draw_rect(ui, cui.CUI_Rect{gutter_x, er.y, 1, er.h}, cui.cui_corners_all(0), col.border)
+    gutter_right := er.x + f32(g.margin_cols - 2) * g.cell_w
+    active_y := int(g.buf.cursor.logical_pos.y)
 
     for ri in 0 ..< g.rows_len {
         row := &g.rows[ri]
-        ry := er.y + PAD_Y + f32(ri) * ROW_H
+        ry := er.y + f32(ri) * ROW_H
         if ry + ROW_H > er.y + er.h do break
+        is_active := row.logical_y == active_y
+        if is_active {
+            cui.cui_draw_rect(ui, cui.CUI_Rect{er.x, ry, er.w, ROW_H}, cui.cui_corners_all(0), col.active_line)
+        }
         if row.show_line_no {
             num: [24]u8
             digits := int_bytes(num[:], 0, row.line_no)
-            nx := er.x + PAD_X + f32(g.margin_cols - 3 - digits) * g.cell_w
-            if nx < er.x + PAD_X do nx = er.x + PAD_X
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, nx, ry + 2, col.muted, num[:digits])
+            nx := gutter_right - f32(digits) * g.cell_w
+            line_color := is_active ? col.line_no_active : col.line_no
+            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, nx, ry + 3, line_color, num[:digits])
         }
         if row.sel_end_col > row.sel_start_col {
             sx1 := code_left + f32(row.sel_start_col) * g.cell_w
             sx2 := code_left + f32(row.sel_end_col) * g.cell_w
-            cui.cui_draw_rect(ui, cui.CUI_Rect{sx1, ry, sx2 - sx1, ROW_H}, cui.cui_corners_all(0), col.accent_subtle)
+            cui.cui_draw_rect(ui, cui.CUI_Rect{sx1, ry, sx2 - sx1, ROW_H}, cui.cui_corners_all(0), col.selection)
         }
         x := code_left
         pos := 0
@@ -300,31 +630,170 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         for tok in row.tokens {
             if tok.start > pos {
                 seg := disp[pos:tok.start]
-                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[ec.Highlight_Kind.Text], seg)
-                x += cui.cui_measure_text(ui, cui.CUI_FONT_MONO, FONT_SIZE, cast(cstring)raw_data(seg), i32(len(seg))).width
+                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 3, col.syntax[ec.Highlight_Kind.Text], seg)
+                x += bytes_width(ui, cui.CUI_FONT_MONO, FONT_SIZE, seg)
             }
             if tok.end > tok.start {
                 seg := disp[tok.start:tok.end]
-                color := col.syntax[tok.kind]
-                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, color, seg)
-                x += cui.cui_measure_text(ui, cui.CUI_FONT_MONO, FONT_SIZE, cast(cstring)raw_data(seg), i32(len(seg))).width
+                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 3, col.syntax[tok.kind], seg)
+                x += bytes_width(ui, cui.CUI_FONT_MONO, FONT_SIZE, seg)
             }
             pos = tok.end
         }
         if pos < len(disp) {
             seg := disp[pos:]
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[ec.Highlight_Kind.Text], seg)
+            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 3, col.syntax[ec.Highlight_Kind.Text], seg)
         }
         if row.cursor_col >= 0 {
             cx := code_left + f32(row.cursor_col) * g.cell_w
-            cui.cui_draw_rect(ui, cui.CUI_Rect{cx, ry + 1, 2, ROW_H - 2}, cui.cui_corners_all(0), col.accent)
+            cui.cui_draw_rect(ui, cui.CUI_Rect{cx, ry + 2, 2, ROW_H - 4}, cui.cui_corners_all(0), col.cursor)
         }
     }
     cui.cui_pop_clip(ui)
 
     // status bar
     sy := rect.y + rect.h - STATUS_H
-    cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, sy, rect.w, STATUS_H}, cui.cui_corners_all(0), col.surface)
-    cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, sy, rect.w, 1}, cui.cui_corners_all(0), col.border)
-    draw_text_bytes(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, sy + 4, col.secondary, g.status_buf[:g.status_len])
+    cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, sy, rect.w, STATUS_H}, cui.cui_corners_all(0), col.status_bg)
+    draw_text_bytes(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, rect.x + 10, sy + 4, col.status_fg, g.status_buf[:g.status_len])
+    if g.status_right_len > 0 {
+        rw := bytes_width(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, g.status_right_buf[:g.status_right_len])
+        draw_text_bytes(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, rect.x + rect.w - 10 - rw, sy + 4, col.status_fg, g.status_right_buf[:g.status_right_len])
+    }
+
+    // open menu dropdown
+    if g.menu_open != .None {
+        dr := menu_dropdown_rect(ui, g.menu_open, rect.w)
+        dr.x += rect.x
+        dr.y += rect.y
+        cui.cui_draw_rect_border(ui, dr, cui.cui_corners_all(0), col.menu_drop, col.menu_border, 1)
+        items := menu_items(g.menu_open)
+        hover := menu_hit_item(ui, g.menu_open, rect.w, g.mouse_x, g.mouse_y)
+        for item, i in items {
+            ir := menu_item_rect(ui, g.menu_open, i, rect.w)
+            ir.x += rect.x
+            ir.y += rect.y
+            fg := col.menu_fg
+            if i == hover {
+                cui.cui_draw_rect(ui, ir, cui.cui_corners_all(0), col.menu_sel)
+                fg = col.menu_sel_fg
+            }
+            draw_text_lit(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, ir.x + 12, ir.y + 5, fg, item.label)
+            if len(item.shortcut) > 0 {
+                sw := text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, item.shortcut)
+                draw_text_lit(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, ir.x + ir.w - 12 - sw, ir.y + 5, fg, item.shortcut)
+            }
+        }
+    }
+
+    // picker popups
+    if g.picker != .None {
+        p := picker_panel_rect(ui, g, g.picker, g.viewport)
+        p.x += rect.x
+        p.y += rect.y
+        if g.picker == .Indent {
+            cui.cui_draw_rect_border(ui, p, cui.cui_corners_all(0), col.menu_drop, col.panel_border, 1)
+            tabs_selected := g.tabs_selected
+            for which in 0 ..< 2 {
+                r := indent_choice_rect(ui, g, which)
+                r.x += rect.x
+                r.y += rect.y
+                selected := (which == 0) == tabs_selected
+                hovered := in_rect(r, g.mouse_x, g.mouse_y)
+                bg := col.menu_drop
+                fg := col.menu_fg
+                if selected || hovered {
+                    bg = col.menu_sel
+                    fg = col.menu_sel_fg
+                }
+                cui.cui_draw_rect(ui, r, cui.cui_corners_all(0), bg)
+                label := which == 0 ? "制表符" : "空格"
+                draw_text_lit(ui, cui.CUI_FONT_BODY, 13, r.x + 10, r.y + 5, fg, label)
+            }
+            tab_size := g.tab_size
+            for n in 1 ..= 8 {
+                r := indent_size_rect(ui, g, n)
+                r.x += rect.x
+                r.y += rect.y
+                selected := n == tab_size
+                hovered := in_rect(r, g.mouse_x, g.mouse_y)
+                bg := col.menu_drop
+                fg := col.menu_fg
+                if selected || hovered {
+                    bg = col.menu_sel
+                    fg = col.menu_sel_fg
+                }
+                cui.cui_draw_rect(ui, r, cui.cui_corners_all(0), bg)
+                buf: [8]u8
+                digits := int_bytes(buf[:], 0, n)
+                draw_text_bytes(ui, cui.CUI_FONT_BODY, 13, r.x + 14, r.y + 5, fg, buf[:digits])
+            }
+        } else {
+            cui.cui_draw_rect_border(ui, p, cui.cui_corners_all(0), col.menu_drop, col.panel_border, 1)
+            if g.picker == .Language {
+                draw_text_lit(ui, cui.CUI_FONT_BODY, 13, p.x + 16, p.y + 12, col.menu_fg, "选择语言模式")
+            }
+            lr := picker_list_rect(ui, g)
+            clip := cui.CUI_Rect{lr.x + rect.x, lr.y + rect.y, lr.w, lr.h}
+            cui.cui_push_clip(ui, clip)
+            selected := g.picker_selected
+            visible := picker_visible_rows(ui, g)
+            scroll := g.picker == .Language ? g.picker_scroll : 0
+            for row in 0 ..< visible {
+                index := scroll + row
+                if index >= picker_item_count(g.picker) do break
+                raw := picker_item_rect(ui, g, index)
+                hovered := in_rect(raw, g.mouse_x, g.mouse_y)
+                r := raw
+                r.x += rect.x
+                r.y += rect.y
+                hover := hovered
+                bg := col.menu_drop
+                fg := col.menu_fg
+                if index == selected || hover {
+                    bg = col.menu_sel
+                    fg = col.menu_sel_fg
+                }
+                cui.cui_draw_rect(ui, r, cui.cui_corners_all(0), bg)
+                draw_text_lit(ui, cui.CUI_FONT_BODY, 13, r.x + 12, r.y + 4, fg, picker_item_label(g.picker, index))
+            }
+            cui.cui_pop_clip(ui)
+            if g.picker == .Language {
+                max_scroll := picker_max_scroll(ui, g)
+                if max_scroll > 0 {
+                    total := picker_item_count(.Language)
+                    vis := picker_visible_rows(ui, g)
+                    lr := picker_list_rect(ui, g)
+                    track := cui.CUI_Rect{p.x + p.w - 16, lr.y + rect.y, 8, lr.h}
+                    cui.cui_draw_rect(ui, track, cui.cui_corners_all(0), cui.CUI_Color{0x2A, 0x2C, 0x2C, 0xFF})
+                    thumb_h := lr.h * f32(vis) / f32(total)
+                    if thumb_h < 24 do thumb_h = 24
+                    frac := f32(g.picker_scroll) / f32(max_scroll)
+                    thumb_y := track.y + (track.h - thumb_h) * frac
+                    thumb := cui.CUI_Rect{track.x, thumb_y, track.w, thumb_h}
+                    cui.cui_draw_rect(ui, thumb, cui.cui_corners_all(0), cui.CUI_Color{0xD0, 0xD0, 0xD0, 0xFF})
+                }
+            }
+        }
+    }
+
+    // about dialog
+    if g.about_open {
+        ar := about_rect(g.viewport)
+        ar.x += rect.x
+        ar.y += rect.y
+        cui.cui_draw_rect_border(ui, ar, cui.cui_corners_all(0), col.panel_bg, col.panel_border, 1)
+        draw_text_lit(ui, cui.CUI_FONT_BODY, 13, ar.x + 16, ar.y + 8, col.menu_fg, "关于")
+        cx := ar.x + ar.w * 0.5
+        draw_centered_text(ui, cui.CUI_FONT_MEDIUM, 15, cx, ar.y + 68, col.menu_fg, "Edit CUI")
+        draw_centered_text(ui, cui.CUI_FONT_BODY, 13, cx, ar.y + 100, col.menu_fg, "版本: 0.1.0")
+        draw_centered_text(ui, cui.CUI_FONT_BODY, 13, cx, ar.y + 128, col.secondary, "Odin + CUI 文本编辑器")
+        ok := about_ok_rect(g.viewport)
+        ok.x += rect.x
+        ok.y += rect.y
+        hover := in_rect(ok, g.mouse_x, g.mouse_y)
+        bg := hover ? col.menu_sel : col.menu_drop
+        fg := hover ? col.menu_sel_fg : col.menu_fg
+        cui.cui_draw_rect_border(ui, ok, cui.cui_corners_all(0), bg, col.panel_border, 1)
+        draw_centered_text(ui, cui.CUI_FONT_BODY, 13, ok.x + ok.w * 0.5, ok.y + 5, fg, "确定")
+    }
 }

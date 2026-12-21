@@ -250,6 +250,8 @@ foreign cui_lib {
     cui_set_accent :: proc(ui: ^CUI_Ctx, accent: i32) ---
     cui_color_of :: proc(ui: ^CUI_Ctx, color: CUI_Color) -> CUI_Color ---
     cui_measure_text :: proc(ui: ^CUI_Ctx, font: i32, size: f32, text: cstring, len: i32) -> CUI_Text_Metrics ---
+    cui_font_load_file :: proc(ui: ^CUI_Ctx, path: cstring) -> i32 ---
+    cui_font_set_role :: proc(ui: ^CUI_Ctx, role: i32, font: i32) ---
     cui_request_redraw :: proc(ui: ^CUI_Ctx) ---
     cui_set_clipboard_text :: proc(ui: ^CUI_Ctx, text: cstring) ---
     cui_get_clipboard_text :: proc(ui: ^CUI_Ctx) -> cstring ---

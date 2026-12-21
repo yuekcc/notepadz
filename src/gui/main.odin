@@ -11,6 +11,25 @@ import ec "../edit_core"
 
 APP_TITLE :: "Edit CUI"
 
+configure_font :: proc(ui: ^cui.CUI_Ctx) {
+    font: i32 = -1
+    if local := os.get_env("LOCALAPPDATA", context.temp_allocator); len(local) > 0 {
+        path := strings.concatenate({local, `\Microsoft\Windows\Fonts\MapleMonoNormalNL-NF-CN-Regular.ttf`}, context.temp_allocator)
+        font = cui.cui_font_load_file(ui, strings.clone_to_cstring(path, context.temp_allocator))
+    }
+    if font < 0 {
+        font = cui.cui_font_load_file(ui, `C:\Windows\Fonts\MapleMonoNormalNL-NF-CN-Regular.ttf`)
+    }
+    if font < 0 {
+        fmt.eprintln("failed to load font: Maple Mono Normal NL NF CN")
+        return
+    }
+    cui.cui_font_set_role(ui, cui.CUI_FONT_BODY, font)
+    cui.cui_font_set_role(ui, cui.CUI_FONT_MEDIUM, font)
+    cui.cui_font_set_role(ui, cui.CUI_FONT_DISPLAY, font)
+    cui.cui_font_set_role(ui, cui.CUI_FONT_MONO, font)
+}
+
 input_hook :: proc "c" (ui: ^cui.CUI_Ctx, ev: ^cui.CUI_Input_Event, user: rawptr) -> bool {
     _ = ui
     g := cast(^GUI)user
@@ -57,27 +76,113 @@ update_title :: proc(g: ^GUI) {
     }
 }
 
-update_status :: proc(g: ^GUI) {
+language_label :: proc "contextless" (lang_id: string) -> string {
+    switch lang_id {
+    case "": return "Plain Text"
+    case "c": return "C"
+    case "cpp": return "C++"
+    case "csharp": return "C#"
+    case "diff": return "Diff"
+    case "fsharp": return "F#"
+    case "git-commit": return "Git Commit Message"
+    case "git-rebase": return "Git Rebase Message"
+    case "go": return "Go"
+    case "html": return "HTML"
+    case "java": return "Java"
+    case "javascript": return "JavaScript"
+    case "json": return "JSON"
+    case "lua": return "Lua"
+    case "markdown": return "Markdown"
+    case "odin": return "Odin"
+    case "powershell": return "PowerShell"
+    case "properties": return "Properties"
+    case "python": return "Python"
+    case "ruby": return "Ruby"
+    case "rust": return "Rust"
+    case "shell": return "Shell"
+    case "sql": return "SQL"
+    case "toml": return "TOML"
+    case "xml": return "XML"
+    case "yaml": return "YAML"
+    case "zig": return "Zig"
+    case "batch": return "Batch"
+    }
+    return lang_id
+}
+
+file_display_name :: proc(g: ^GUI) -> []u8 {
+    if !g.has_file || len(g.filename) == 0 do return transmute([]u8)string("Untitled")
+    path := g.filename[:]
+    start := 0
+    for i in 0 ..< len(path) {
+        if path[i] == '/' || path[i] == '\\' do start = i + 1
+    }
+    return path[start:]
+}
+
+update_status :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     cur := g.buf.cursor.logical_pos
-    dirty := ec.text_buffer_is_dirty(&g.buf) ? "modified" : "saved"
-    eol := ec.text_buffer_is_crlf(&g.buf) ? "CRLF" : "LF"
-    wrap := g.wrap_enabled ? "wrap on" : "wrap off"
     buf := g.status_buf[:]
     pos := 0
-    pos = append_lit(buf, pos, "Ln ")
-    pos = int_bytes(buf, pos, int(cur.y) + 1)
-    pos = append_lit(buf, pos, ", Col ")
-    pos = int_bytes(buf, pos, int(cur.x) + 1)
-    pos = append_lit(buf, pos, " | ")
+    x: f32 = 10
+    sy := g.viewport.y - STATUS_H
+    space_w := text_width(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, "  ")
+
+    seg := pos
+    pos = append_lit(buf, pos, "[")
+    pos = append_lit(buf, pos, language_label(g.lang_id))
+    pos = append_lit(buf, pos, "]")
+    w := bytes_width(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, buf[seg:pos])
+    g.status_rects[0] = cui.CUI_Rect{x, sy, w, STATUS_H}
+    x += w + space_w
+    pos = append_lit(buf, pos, "  ")
+
+    seg = pos
+    pos = append_lit(buf, pos, "[")
+    pos = append_lit(buf, pos, ec.text_buffer_is_crlf(&g.buf) ? "CRLF" : "LF")
+    pos = append_lit(buf, pos, "]")
+    w = bytes_width(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, buf[seg:pos])
+    g.status_rects[1] = cui.CUI_Rect{x, sy, w, STATUS_H}
+    x += w + space_w
+    pos = append_lit(buf, pos, "  ")
+
+    seg = pos
+    pos = append_lit(buf, pos, "[")
     pos = append_bytes(buf, pos, transmute([]u8)ec.text_buffer_encoding(&g.buf))
-    pos = append_lit(buf, pos, " | ")
-    pos = append_lit(buf, pos, eol)
-    pos = append_lit(buf, pos, " | ")
-    pos = append_lit(buf, pos, wrap)
-    pos = append_lit(buf, pos, " | ")
-    pos = append_lit(buf, pos, dirty)
+    pos = append_lit(buf, pos, "]")
+    w = bytes_width(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, buf[seg:pos])
+    g.status_rects[2] = cui.CUI_Rect{x, sy, w, STATUS_H}
+    x += w + space_w
+    pos = append_lit(buf, pos, "  ")
+
+    seg = pos
+    pos = append_lit(buf, pos, "[")
+    if ec.text_buffer_indent_with_tabs(&g.buf) {
+        pos = append_lit(buf, pos, "制表符:")
+    } else {
+        pos = append_lit(buf, pos, "空格:")
+    }
+    pos = int_bytes(buf, pos, int(ec.text_buffer_tab_size(&g.buf)))
+    pos = append_lit(buf, pos, "]")
+    w = bytes_width(ui, cui.CUI_FONT_BODY, STATUS_FONT_SIZE, buf[seg:pos])
+    g.status_rects[3] = cui.CUI_Rect{x, sy, w, STATUS_H}
+    x += w + space_w
+    pos = append_lit(buf, pos, "  ")
+
+    pos = int_bytes(buf, pos, int(cur.y) + 1)
+    pos = append_lit(buf, pos, ":")
+    pos = int_bytes(buf, pos, int(cur.x) + 1)
     g.status_len = pos
     if pos < len(g.status_buf) do g.status_buf[pos] = 0
+
+    rb := g.status_right_buf[:]
+    rp := 0
+    rp = append_lit(rb, rp, "[")
+    rp = append_bytes(rb, rp, file_display_name(g))
+    if ec.text_buffer_is_dirty(&g.buf) do rp = append_lit(rb, rp, " *")
+    rp = append_lit(rb, rp, "]")
+    g.status_right_len = rp
+    if rp < len(g.status_right_buf) do g.status_right_buf[rp] = 0
 }
 
 gui_open_path :: proc(g: ^GUI, path: string) -> bool {
@@ -88,6 +193,7 @@ gui_open_path :: proc(g: ^GUI, path: string) -> bool {
     clear(&g.filename)
     append(&g.filename, ..transmute([]u8)path)
     g.has_file = true
+    g.lang_auto = true
     g.lang_id = ec.language_id_for_filename(path)
     g.top_line = 0
     g.layout_dirty = true
@@ -104,7 +210,7 @@ gui_save_path :: proc(g: ^GUI, path: string) -> bool {
     clear(&g.filename)
     append(&g.filename, ..transmute([]u8)path)
     g.has_file = true
-    g.lang_id = ec.language_id_for_filename(path)
+    if g.lang_auto do g.lang_id = ec.language_id_for_filename(path)
     set_status_fmt(g, "Saved %s", path)
     return true
 }
@@ -115,6 +221,21 @@ gui_save :: proc(g: ^GUI) {
     } else {
         gui_save_as(g)
     }
+}
+
+gui_new_file :: proc(g: ^GUI) {
+    if !ec.text_buffer_read_file_bytes(&g.buf, nil, "UTF-8", true) do return
+    clear(&g.filename)
+    g.has_file = false
+    g.lang_auto = true
+    g.lang_id = ""
+    g.top_line = 0
+    g.layout_dirty = true
+    g.editor_cols = -1
+    g.find_open = false
+    g.replace_open = false
+    g.focus_field = 0
+    set_status(g, "New file")
 }
 
 gui_open_dialog :: proc(g: ^GUI) {
@@ -225,31 +346,159 @@ gui_do_find_action :: proc(g: ^GUI, action: int) {
     }
 }
 
-gui_open_action :: proc(g: ^GUI, which: int) {
-    switch which {
-    case 0:
-        gui_open_dialog(g)
-    case 1:
-        gui_save(g)
-    case 2:
-        gui_undo_redo(g, false)
-    case 3:
-        gui_undo_redo(g, true)
-    case 4:
+toggle_wrap :: proc(g: ^GUI) {
+    g.wrap_enabled = !g.wrap_enabled
+    set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
+}
+
+run_menu_action :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, action: Menu_Action) {
+    switch action {
+    case .None:
+    case .New: gui_new_file(g)
+    case .Open: gui_open_dialog(g)
+    case .Save: gui_save(g)
+    case .SaveAs: gui_save_as(g)
+    case .Quit: cui.cui_app_quit(g.app)
+    case .Undo: gui_undo_redo(g, false)
+    case .Redo: gui_undo_redo(g, true)
+    case .Cut: gui_copy_cut(g, ui, true)
+    case .Copy: gui_copy_cut(g, ui, false)
+    case .Paste: gui_paste(g, ui)
+    case .Find:
         g.find_open = true
         g.replace_open = false
         g.focus_field = 1
         set_status(g, "Find")
-    case 5:
-        g.wrap_enabled = !g.wrap_enabled
-        set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
+    case .Replace:
+        g.find_open = true
+        g.replace_open = true
+        g.focus_field = 1
+        set_status(g, "Replace")
+    case .SelectAll:
+        ec.text_buffer_select_all(&g.buf)
+        set_status(g, "Selected all")
+    case .ToggleWrap: toggle_wrap(g)
+    case .About:
+        g.menu_open = .None
+        g.about_open = true
     }
+}
+
+picker_selected_language :: proc(g: ^GUI) -> int {
+    if g.lang_auto do return 0
+    if g.lang_id == "" do return 1
+    for def, i in ec.LANGUAGE_DEFS {
+        if def.id == g.lang_id do return i + 2
+    }
+    return -1
+}
+
+picker_selected_index :: proc(g: ^GUI) -> int {
+    switch g.picker {
+    case .Language:
+        return picker_selected_language(g)
+    case .LineEnding:
+        return ec.text_buffer_is_crlf(&g.buf) ? 1 : 0
+    case .Encoding:
+        enc := ec.text_buffer_encoding(&g.buf)
+        for name, i in ENCODING_NAMES {
+            if name == enc do return i
+        }
+        return -1
+    case .Indent:
+    case .None:
+    }
+    return -1
+}
+
+open_picker :: proc(g: ^GUI, kind: Picker_Kind) {
+    g.menu_open = .None
+    g.picker = kind
+    g.picker_scroll = 0
+}
+
+apply_picker_item :: proc(g: ^GUI, index: int) {
+    switch g.picker {
+    case .Language:
+        if index == 0 {
+            g.lang_auto = true
+            g.lang_id = g.has_file ? ec.language_id_for_filename(string(g.filename[:])) : ""
+        } else if index == 1 {
+            g.lang_auto = false
+            g.lang_id = ""
+        } else if index - 2 < len(ec.LANGUAGE_DEFS) {
+            g.lang_auto = false
+            g.lang_id = ec.LANGUAGE_DEFS[index - 2].id
+        }
+    case .LineEnding:
+        ec.text_buffer_set_crlf(&g.buf, index == 1)
+    case .Encoding:
+        if index >= 0 && index < len(ENCODING_NAMES) {
+            ec.text_buffer_set_encoding(&g.buf, ENCODING_NAMES[index])
+        }
+    case .Indent:
+    case .None:
+    }
+    g.picker = .None
+}
+
+handle_picker :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool) -> bool {
+    if g.picker == .None do return false
+    g.pending_text_len = 0
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
+        g.picker = .None
+        return true
+    }
+    if g.picker == .Language && (g.pending_scroll > 0.01 || g.pending_scroll < -0.01) {
+        steps := int(g.pending_scroll * 3.0)
+        if steps == 0 do steps = g.pending_scroll > 0 ? 1 : -1
+        max_scroll := picker_max_scroll(ui, g)
+        scroll := g.picker_scroll - steps
+        if scroll < 0 do scroll = 0
+        if scroll > max_scroll do scroll = max_scroll
+        g.picker_scroll = scroll
+        g.pending_scroll = 0
+    }
+    if !clicked do return true
+    if g.picker == .Indent {
+        p := picker_panel_rect(ui, g, .Indent, g.viewport)
+        if !in_rect(p, mx, my) {
+            g.picker = .None
+            return true
+        }
+        for which in 0 ..< 2 {
+            if in_rect(indent_choice_rect(ui, g, which), mx, my) {
+                ec.text_buffer_set_indent_with_tabs(&g.buf, which == 0)
+                g.picker = .None
+                return true
+            }
+        }
+        for n in 1 ..= 8 {
+            if in_rect(indent_size_rect(ui, g, n), mx, my) {
+                _ = ec.text_buffer_set_tab_size(&g.buf, ec.Coord(n))
+                g.layout_dirty = true
+                g.picker = .None
+                return true
+            }
+        }
+        return true
+    }
+    index := picker_item_at(ui, g, mx, my)
+    if index >= 0 {
+        apply_picker_item(g, index)
+        return true
+    }
+    p := picker_panel_rect(ui, g, g.picker, g.viewport)
+    if !in_rect(p, mx, my) {
+        g.picker = .None
+    }
+    return true
 }
 
 handle_find_click :: proc(g: ^GUI, x, y: f32) -> bool {
     if !g.find_open do return false
     vw := g.viewport.x
-    fy := TOOLBAR_H
+    fy := MENU_H
     // fields
     f0 := find_field_rect(g, vw, 0)
     f0.y += fy
@@ -316,7 +565,7 @@ row_for_mouse :: proc(g: ^GUI, mx, my: f32) -> (row: ^Row_Render, col: int, ok: 
     if len(g.rows) == 0 do return nil, 0, false
     if mx < g.editor_rect.x || mx >= g.editor_rect.x + g.editor_rect.w do return nil, 0, false
     if my < g.editor_rect.y || my >= g.editor_rect.y + g.editor_rect.h do return nil, 0, false
-    ri := int((my - g.editor_rect.y - PAD_Y) / ROW_H)
+    ri := int((my - g.editor_rect.y) / ROW_H)
     if ri < 0 || ri >= g.rows_len do return nil, 0, false
     code_left := g.editor_rect.x + f32(g.margin_cols) * g.cell_w
     col = int((mx - code_left) / g.cell_w + 0.5)
@@ -413,6 +662,28 @@ gui_move_horizontal :: proc(g: ^GUI, delta: ec.Coord, ctrl, shift: bool) {
 handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     // viewport and mouse wheel
     g.viewport = cui.cui_viewport_size(ui)
+    mouse := cui.cui_mouse_pos(ui)
+    g.mouse_x = mouse.x
+    g.mouse_y = mouse.y
+    mx := mouse.x
+    my := mouse.y
+
+    if g.about_open {
+        g.pending_text_len = 0
+        g.pending_scroll = 0
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) || cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
+            g.about_open = false
+            return
+        }
+        if cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT) && in_rect(about_ok_rect(g.viewport), mx, my) {
+            g.about_open = false
+        }
+        return
+    }
+
+    clicked := cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT)
+    if handle_picker(g, ui, mx, my, clicked) do return
+
     if g.pending_scroll > 0.01 || g.pending_scroll < -0.01 {
         steps := int(g.pending_scroll * 3.0)
         if steps == 0 do steps = g.pending_scroll > 0 ? 1 : -1
@@ -426,24 +697,48 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     process_pending_text(g)
 
     // mouse clicks
-    mx := cui.cui_mouse_pos(ui).x
-    my := cui.cui_mouse_pos(ui).y
-    clicked := cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT)
     mouse_down := cui.cui_mouse_down(ui, cui.CUI_MOUSE_LEFT)
     if clicked {
         handled_click := false
-        for i in 0 ..< 6 {
-            r := toolbar_btn_rect(i, g.viewport.x)
-            if in_rect(r, mx, my) {
-                gui_open_action(g, i)
-                handled_click = true
-                g.dragging = false
-                break
+        title_idx := menu_hit_title(ui, g.viewport.x, mx, my)
+        if title_idx >= 0 {
+            mk := menu_kind_at(title_idx)
+            if g.menu_open == mk {
+                g.menu_open = .None
+            } else {
+                g.menu_open = mk
             }
+            handled_click = true
+            g.dragging = false
+        } else if g.menu_open != .None {
+            item_idx := menu_hit_item(ui, g.menu_open, g.viewport.x, mx, my)
+            menu := g.menu_open
+            g.menu_open = .None
+            if item_idx >= 0 {
+                items := menu_items(menu)
+                run_menu_action(g, ui, items[item_idx].action)
+            }
+            handled_click = true
+            g.dragging = false
         }
         if !handled_click && handle_find_click(g, mx, my) {
             handled_click = true
             g.dragging = false
+        }
+        if !handled_click {
+            for i in 0 ..< 4 {
+                if in_rect(g.status_rects[i], mx, my) {
+                    switch i {
+                    case 0: open_picker(g, .Language)
+                    case 1: open_picker(g, .LineEnding)
+                    case 2: open_picker(g, .Encoding)
+                    case 3: open_picker(g, .Indent)
+                    }
+                    handled_click = true
+                    g.dragging = false
+                    break
+                }
+            }
         }
         if !handled_click {
             if mx >= g.editor_rect.x && mx < g.editor_rect.x + g.editor_rect.w &&
@@ -459,11 +754,18 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         g.dragging = false
     }
 
+    if g.menu_open != .None && cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
+        g.menu_open = .None
+        return
+    }
+
     // keyboard shortcuts
     if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY | cui.CUI_MOD_SHIFT, cui.CUI_KEY_S) {
         gui_save_as(g)
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_S) {
         gui_save(g)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_N) {
+        gui_new_file(g)
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_O) {
         gui_open_dialog(g)
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_F) {
@@ -471,6 +773,11 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         g.replace_open = false
         g.focus_field = 1
         set_status(g, "Find")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_R) {
+        g.find_open = true
+        g.replace_open = true
+        g.focus_field = 1
+        set_status(g, "Replace")
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_H) {
         g.find_open = true
         g.replace_open = true
@@ -491,9 +798,8 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         gui_copy_cut(g, ui, true)
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_V) {
         gui_paste(g, ui)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_W) {
-        g.wrap_enabled = !g.wrap_enabled
-        set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_W) || cui.cui_shortcut(ui, cui.CUI_MOD_ALT, cui.CUI_KEY_Z) {
+        toggle_wrap(g)
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_T) {
         ec.text_buffer_set_overtype(&g.buf, !ec.text_buffer_is_overtype(&g.buf))
         set_status(g, ec.text_buffer_is_overtype(&g.buf) ? "Overtype" : "Insert")
@@ -604,7 +910,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         }
     }
     if cui.cui_key_pressed(ui, cui.CUI_KEY_PAGE_UP) || cui.cui_key_pressed(ui, cui.CUI_KEY_PAGE_DOWN) {
-        page := int((g.editor_rect.h - 2 * PAD_Y) / ROW_H)
+        page := int(g.editor_rect.h / ROW_H)
         if page < 1 do page = 1
         dy := cui.cui_key_pressed(ui, cui.CUI_KEY_PAGE_UP) ? -ec.Coord(page - 1) : ec.Coord(page - 1)
         cur = g.buf.cursor.logical_pos
@@ -824,7 +1130,7 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         g.cell_h = ROW_H
     }
     fh := find_panel_height(g)
-    g.editor_rect = cui.CUI_Rect{0, TOOLBAR_H + fh, g.viewport.x, g.viewport.y - TOOLBAR_H - fh - STATUS_H}
+    g.editor_rect = cui.CUI_Rect{0, MENU_H + fh, g.viewport.x, g.viewport.y - MENU_H - fh - STATUS_H}
     if g.editor_rect.h < 40 do g.editor_rect.h = 40
 
     cols := int((g.editor_rect.w - 2 * PAD_X) / g.cell_w)
@@ -853,7 +1159,7 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         }
     }
 
-    visible_rows := int((g.editor_rect.h - 2 * PAD_Y) / ROW_H)
+    visible_rows := int(g.editor_rect.h / ROW_H)
     if visible_rows < 1 do visible_rows = 1
     logical_lines := int(ec.text_buffer_logical_line_count(&g.buf))
     if g.top_line < 0 do g.top_line = 0
@@ -875,7 +1181,10 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
             _ = build_rows(g, logical_lines, visible_rows, wrap_col)
         }
     }
-    update_status(g)
+    g.picker_selected = picker_selected_index(g)
+    g.tabs_selected = ec.text_buffer_indent_with_tabs(&g.buf)
+    g.tab_size = int(ec.text_buffer_tab_size(&g.buf))
+    update_status(g, ui)
     update_title(g)
 }
 
@@ -964,6 +1273,7 @@ main :: proc() {
     g.pattern = make([dynamic]u8)
     g.replacement = make([dynamic]u8)
     g.opts = ec.Search_Options{}
+    g.lang_auto = true
     ec.text_buffer_set_indent_with_tabs(&g.buf, false)
     ec.text_buffer_set_word_wrap(&g.buf, false)
     ec.text_buffer_set_margin_enabled(&g.buf, true)
@@ -990,6 +1300,7 @@ main :: proc() {
     g.app = app
     ui := cui.cui_app_ui(app)
     cui.cui_set_input_hook(ui, input_hook, rawptr(g))
+    configure_font(ui)
 
     if file_path != "" {
         _ = gui_open_path(g, file_path)
