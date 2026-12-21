@@ -1,0 +1,65 @@
+new
+insert hex:6361740a63617420636174200a
+state
+search_select cat
+state
+search_select cat
+state
+search_replace cat hex:6c696f6e
+state
+search_replace cat hex:6c696f6e
+state
+search_replace cat hex:6c696f6e
+state
+search_replace cat hex:6c696f6e
+state
+new
+insert hex:6361740a63617420636174200a
+search_replace_all cat hex:6c696f6e
+state
+undo
+state
+redo
+state
+new
+insert hex:6162630a6465660a
+search_select hex:5e r
+state
+search_replace hex:5e r hex:3e
+state
+search_replace hex:5e r hex:3e
+state
+new
+insert hex:666f6f20666f6f
+search_select foo
+search_select foo
+search_replace foo hex:466f6f
+state
+search_select foo
+state
+new
+insert hex:61206263206162206162630a
+search_replace_all hex:6162 w hex:58
+state
+search_replace_all hex:612062 r hex:59
+state
+new
+insert hex:61200a62200a
+search_replace_all hex:24 r hex:78
+state
+undo
+state
+new
+insert hex:6162630a
+search_replace_all hex:2861292e29 r hex:24322431
+state
+new
+insert hex:48656c6c6f20576f726c640a
+search_select hello m
+state
+search_select hello
+state
+new
+insert hex:612e622e630a
+search_replace_all hex:5b612e5d r hex:5a
+state

@@ -1,0 +1,107 @@
+new
+insert hex:666f6f20626172200a62617a
+set wrap 1
+set width 6
+state
+wrapmap
+move visual 0 1
+state
+move visual 5 1
+state
+move logical 5 0
+state
+new
+insert hex:2f2f2061616161616161616161616161
+set wrap 1
+set width 8
+state
+wrapmap
+move visual 0 1
+state
+move visual 0 2
+state
+new
+insert hex:6120bcdef
+state
+new
+insert hex:6120bcdef
+state
+new
+insert hex:e99b8ce4b880e4ba8ce4b889e59b9be4ba94e585ade4b883e585abe4b99d
+set wrap 1
+set width 5
+state
+wrapmap
+new
+insert hex:666f6f20092062
+set wrap 1
+set width 8
+set tab_size 4
+state
+wrapmap
+new
+insert hex:610d0a6263640d0a65
+state
+wrapmap
+new
+insert hex:610d580a620a
+move offset 2
+delete grapheme 1
+state
+move offset 0
+move delta word 1
+state
+move offset 0
+select word
+state
+new
+insert hex:61200a62200a
+search_replace_all hex:24 r hex:78
+state
+new
+insert hex:610a6220630a
+move logical 0 0
+select logical 0 2
+move_lines up
+state
+undo
+state
+new
+insert hex:66697273740a20202020
+move logical 9223372036854775807 9223372036854775807
+backspace
+state
+undo
+state
+new
+insert hex:610a620a630a
+move logical 0 0
+select logical 0 2
+set indent_tabs 1
+indent 1
+state
+undo
+state
+new
+insert hex:610d0a620a63
+normalize_newlines 1
+state
+normalize_newlines 0
+state
+undo
+state
+undo
+state
+redo
+state
+new
+insert hex:3b3b3b206161616161616161616161616161616161
+set wrap 1
+set width 8
+move offset 0
+move delta grapheme 3
+state
+move delta grapheme 20
+state
+move delta grapheme -20
+state

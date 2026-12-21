@@ -1,0 +1,7 @@
+[package]
+name = "ref_driver"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+edit = { path = "../../../playground/edit/crates/edit" }

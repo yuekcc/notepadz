@@ -1,0 +1,63 @@
+new
+insert hex:68656c6c6f20776f726c640a7365636f6e64206c696e650a
+state
+move offset 5
+state
+move logical 2 1
+state
+select logical 0 0
+state
+select offset 5
+state
+select clear
+insert_canon hex:09
+state
+set tab_size 4
+set wrap 1
+set width 12
+state
+wrapmap
+move visual 3 1
+state
+delete grapheme 2
+state
+undo
+state
+redo
+state
+select all
+state
+insert hex:78
+state
+undo
+state
+backspace
+state
+move offset 0
+move delta word 1
+state
+move delta word 1
+state
+move delta word -1
+state
+select word
+state
+select line
+state
+indent 1
+state
+undo
+state
+select all
+indent 1
+state
+undo
+state
+set overtype 1
+move offset 0
+insert_canon hex:5859
+state
+undo
+state
+set wrap 0
+set width 0

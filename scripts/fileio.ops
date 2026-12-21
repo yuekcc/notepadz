@@ -1,0 +1,40 @@
+load_file testdata/fixtures/crlf_spaces.txt
+state
+write_file testdata/out_crlf.txt
+load_file testdata/fixtures/tabs.txt
+state
+write_file testdata/out_tabs.txt
+load_file testdata/fixtures/utf8bom.txt
+state
+write_file testdata/out_utf8bom.txt
+load_file testdata/fixtures/utf16le.txt
+state
+write_file testdata/out_utf16le.txt
+load_file testdata/fixtures/utf16be.txt
+state
+write_file testdata/out_utf16be.txt
+load_file testdata/fixtures/utf32le.txt
+state
+write_file testdata/out_utf32le.txt
+load_file testdata/fixtures/utf32be.txt
+state
+write_file testdata/out_utf32be.txt
+load_file testdata/fixtures/gb18030.txt
+state
+write_file testdata/out_gb18030.txt
+load_file testdata/fixtures/mixed.txt
+state
+set crlf 1
+normalize_newlines 1
+state
+write_file testdata/out_mixed_crlf.txt
+undo
+state
+write_file testdata/out_mixed_undo.txt
+redo
+state
+load_file testdata/fixtures/utf16le.txt UTF-16LE
+state
+set encoding UTF-8 BOM
+state
+write_file testdata/out_reenc.txt
