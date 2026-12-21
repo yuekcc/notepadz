@@ -495,19 +495,19 @@ handle_picker :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool) -> 
     return true
 }
 
-handle_find_click :: proc(g: ^GUI, x, y: f32) -> bool {
+handle_find_click :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, x, y: f32) -> bool {
     if !g.find_open do return false
     vw := g.viewport.x
     fy := TITLE_H + MENU_H
     // fields
-    f0 := find_field_rect(g, vw, 0)
+    f0 := find_field_rect(ui, vw, 0)
     f0.y += fy
     if in_rect(f0, x, y) {
         g.focus_field = 1
         return true
     }
     if g.replace_open {
-        f1 := find_field_rect(g, vw, 1)
+        f1 := find_field_rect(ui, vw, 1)
         f1.y += fy
         if in_rect(f1, x, y) {
             g.focus_field = 2
@@ -515,32 +515,32 @@ handle_find_click :: proc(g: ^GUI, x, y: f32) -> bool {
         }
     }
     // toggles / buttons
-    if in_rect(shift_rect(find_btn_rect(g, vw, 0), 0, fy), x, y) {
+    if in_rect(shift_rect(find_btn_rect(ui, vw, 0), 0, fy), x, y) {
         g.opts.match_case = !g.opts.match_case
         return true
     }
-    if in_rect(shift_rect(find_btn_rect(g, vw, 1), 0, fy), x, y) {
+    if in_rect(shift_rect(find_btn_rect(ui, vw, 1), 0, fy), x, y) {
         g.opts.whole_word = !g.opts.whole_word
         return true
     }
-    if in_rect(shift_rect(find_btn_rect(g, vw, 2), 0, fy), x, y) {
+    if in_rect(shift_rect(find_btn_rect(ui, vw, 2), 0, fy), x, y) {
         g.opts.use_regex = !g.opts.use_regex
         return true
     }
-    if in_rect(shift_rect(find_btn_rect(g, vw, 3), 0, fy), x, y) {
+    if in_rect(shift_rect(find_btn_rect(ui, vw, 3), 0, fy), x, y) {
         gui_do_find_action(g, 0)
         return true
     }
-    if in_rect(shift_rect(find_btn_rect(g, vw, 4), 0, fy), x, y) {
+    if in_rect(shift_rect(find_btn_rect(ui, vw, 4), 0, fy), x, y) {
         gui_do_find_action(g, 3)
         return true
     }
     if g.replace_open {
-        if in_rect(shift_rect(find_btn_rect(g, vw, 5), 0, fy), x, y) {
+        if in_rect(shift_rect(find_btn_rect(ui, vw, 5), 0, fy), x, y) {
             gui_do_find_action(g, 1)
             return true
         }
-        if in_rect(shift_rect(find_btn_rect(g, vw, 6), 0, fy), x, y) {
+        if in_rect(shift_rect(find_btn_rect(ui, vw, 6), 0, fy), x, y) {
             gui_do_find_action(g, 2)
             return true
         }
@@ -747,7 +747,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
                 g.dragging = false
             }
         }
-        if !handled_click && handle_find_click(g, mx, my) {
+        if !handled_click && handle_find_click(g, ui, mx, my) {
             handled_click = true
             g.dragging = false
         }

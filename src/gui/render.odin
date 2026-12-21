@@ -8,7 +8,11 @@ TITLE_BTN_W :: f32(46)
 TITLE_FONT_SIZE :: f32(13)
 MENU_H :: f32(30)
 STATUS_H :: f32(26)
-FIND_ROW_H :: f32(32)
+FIND_ROW_H :: f32(36)
+FIND_CTRL_H :: f32(26)
+FIND_PAD_X :: f32(12)
+FIND_GAP :: f32(6)
+FIND_FONT_SIZE :: f32(13)
 PAD_X :: f32(8)
 FONT_SIZE :: f32(13)
 STATUS_FONT_SIZE :: f32(13)
@@ -204,6 +208,7 @@ Paint_Colors :: struct {
     find_bg, field_bg, field_border, border: cui.CUI_Color,
     panel_bg, panel_border: cui.CUI_Color,
     title_bg, title_fg, title_inactive, title_hover, title_close_hover, title_icon: cui.CUI_Color,
+    btn_bg, btn_hover, accent_hover: cui.CUI_Color,
     syntax: [13]cui.CUI_Color,
 }
 
@@ -239,6 +244,9 @@ paint_colors :: proc "contextless" (ui: ^cui.CUI_Ctx) -> Paint_Colors {
     c.title_hover = cui.CUI_Color{0x38, 0x62, 0x79, 0xFF}
     c.title_close_hover = cui.CUI_Color{0xC4, 0x2B, 0x1C, 0xFF}
     c.title_icon = cui.CUI_Color{0xFF, 0xFF, 0xFF, 0xFF}
+    c.btn_bg = c.menu_drop
+    c.btn_hover = cui.CUI_Color{0x59, 0x5C, 0x5C, 0xFF}
+    c.accent_hover = cui.CUI_Color{0xA2, 0xD2, 0x58, 0xFF}
     c.syntax[ec.Highlight_Kind.Text] = c.fg
     c.syntax[ec.Highlight_Kind.Comment] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
     c.syntax[ec.Highlight_Kind.String] = cui.CUI_Color{0x9E, 0xCE, 0x6A, 0xFF}
@@ -380,26 +388,59 @@ find_panel_height :: proc "contextless" (g: ^GUI) -> f32 {
     return g.replace_open ? FIND_ROW_H * 2 : FIND_ROW_H
 }
 
-find_field_rect :: proc "contextless" (g: ^GUI, vw: f32, index: int) -> cui.CUI_Rect {
-    y := f32(4) + (index == 1 ? FIND_ROW_H : 0)
-    x := f32(64)
-    w := vw - 64 - 190
-    if w < 80 do w = 80
-    return cui.CUI_Rect{x, y, w, 24}
+find_btn_label :: proc "contextless" (which: int) -> string {
+    switch which {
+    case 0: return "Aa"
+    case 1: return "W"
+    case 2: return ".*"
+    case 3: return "下一个"
+    case 4: return "关闭"
+    case 5: return "替换"
+    case 6: return "全部"
+    }
+    return ""
 }
 
-find_btn_rect :: proc "contextless" (g: ^GUI, vw: f32, which: int) -> cui.CUI_Rect {
-    y0 := f32(4)
-    switch which {
-    case 0: return cui.CUI_Rect{vw - 238, y0, 34, 24} // Aa
-    case 1: return cui.CUI_Rect{vw - 200, y0, 30, 24} // W
-    case 2: return cui.CUI_Rect{vw - 166, y0, 34, 24} // .*
-    case 3: return cui.CUI_Rect{vw - 126, y0, 52, 24} // Next
-    case 4: return cui.CUI_Rect{vw - 70, y0, 60, 24}  // Close
-    case 5: return cui.CUI_Rect{vw - 150, y0 + FIND_ROW_H, 74, 24} // Replace
-    case 6: return cui.CUI_Rect{vw - 70, y0 + FIND_ROW_H, 60, 24}  // All
+find_btn_width :: proc "contextless" (ui: ^cui.CUI_Ctx, which: int) -> f32 {
+    w := text_width(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, find_btn_label(which)) + 24
+    if w < 40 do w = 40
+    return w
+}
+
+find_btn_top :: proc "contextless" (row: int) -> f32 {
+    return f32(row) * FIND_ROW_H + (FIND_ROW_H - FIND_CTRL_H) * 0.5
+}
+
+find_btn_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, vw: f32, which: int) -> cui.CUI_Rect {
+    if which <= 4 {
+        x := vw - FIND_PAD_X
+        for w_idx := 4; w_idx >= 0; w_idx -= 1 {
+            ww := find_btn_width(ui, w_idx)
+            x -= ww
+            if w_idx == which do return cui.CUI_Rect{x, find_btn_top(0), ww, FIND_CTRL_H}
+            x -= FIND_GAP
+        }
+    } else if which <= 6 {
+        x := vw - FIND_PAD_X
+        w6 := find_btn_width(ui, 6)
+        x -= w6
+        if which == 6 do return cui.CUI_Rect{x, find_btn_top(1), w6, FIND_CTRL_H}
+        x -= FIND_GAP
+        w5 := find_btn_width(ui, 5)
+        x -= w5
+        if which == 5 do return cui.CUI_Rect{x, find_btn_top(1), w5, FIND_CTRL_H}
     }
     return cui.CUI_Rect{}
+}
+
+find_field_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, vw: f32, index: int) -> cui.CUI_Rect {
+    label := index == 1 ? "替换:" : "查找:"
+    lw := text_width(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, label)
+    x := FIND_PAD_X + lw + 10
+    first := find_btn_rect(ui, vw, index == 1 ? 5 : 0)
+    w := first.x - FIND_GAP - x
+    if w < 80 do w = 80
+    return cui.CUI_Rect{x, find_btn_top(index), w, FIND_CTRL_H}
 }
 
 in_rect :: proc "contextless" (r: cui.CUI_Rect, x, y: f32) -> bool {
@@ -539,6 +580,48 @@ indent_size_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, value: int) -
     return cui.CUI_Rect{x, p.y + 8 + f32(value - 1) * PICKER_INDENT_ROW_H, p.w - (x - p.x) - 8, PICKER_INDENT_ROW_H}
 }
 
+measure_text_bytes :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, bytes: []u8) -> cui.CUI_Text_Metrics {
+    if len(bytes) == 0 do return cui.CUI_Text_Metrics{}
+    return cui.cui_measure_text(ui, font, size, cast(cstring)raw_data(bytes), i32(len(bytes)))
+}
+
+draw_text_in_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, r: cui.CUI_Rect, color: cui.CUI_Color, s: string) {
+    if len(s) == 0 do return
+    m := cui.cui_measure_text(ui, font, size, cast(cstring)raw_data(transmute([]u8)s), i32(len(s)))
+    draw_text_lit(ui, font, size, r.x + (r.w - m.width) * 0.5, r.y + (r.h - m.height) * 0.5, color, s)
+}
+
+draw_text_left_vcenter :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, x, cy: f32, color: cui.CUI_Color, s: string) {
+    if len(s) == 0 do return
+    m := cui.cui_measure_text(ui, font, size, cast(cstring)raw_data(transmute([]u8)s), i32(len(s)))
+    draw_text_lit(ui, font, size, x, cy - m.height * 0.5, color, s)
+}
+
+draw_find_field :: proc "contextless" (ui: ^cui.CUI_Ctx, r: cui.CUI_Rect, col: Paint_Colors, focused: bool, bytes: []u8, placeholder: string) {
+    border := focused ? col.menu_sel : col.field_border
+    cui.cui_draw_rect_border(ui, r, cui.cui_corners_all(4), col.field_bg, border, focused ? 1.5 : 1.0)
+    inner := cui.CUI_Rect{r.x + 8, r.y + 1, r.w - 16, r.h - 2}
+    if inner.w <= 0 do return
+    cui.cui_push_clip(ui, inner)
+    caret_x := inner.x
+    if len(bytes) > 0 {
+        m := measure_text_bytes(ui, cui.CUI_FONT_MONO, FIND_FONT_SIZE, bytes)
+        x := inner.x
+        if m.width > inner.w - 4 do x = inner.x + inner.w - 4 - m.width
+        y := inner.y + (inner.h - m.height) * 0.5
+        draw_text_bytes(ui, cui.CUI_FONT_MONO, FIND_FONT_SIZE, x, y, col.fg, bytes)
+        caret_x = x + m.width + 2
+    } else if !focused {
+        m := cui.cui_measure_text(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, cast(cstring)raw_data(transmute([]u8)placeholder), i32(len(placeholder)))
+        y := inner.y + (inner.h - m.height) * 0.5
+        draw_text_lit(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, inner.x, y, col.muted, placeholder)
+    }
+    if focused {
+        cui.cui_draw_rect(ui, cui.CUI_Rect{caret_x, inner.y + 4, 2, inner.h - 8}, cui.cui_corners_all(0), col.fg)
+    }
+    cui.cui_pop_clip(ui)
+}
+
 title_v2 :: proc "contextless" (x, y: f32) -> cui.CUI_Vec2 { return cui.CUI_Vec2{x, y} }
 
 draw_title_icon :: proc "contextless" (ui: ^cui.CUI_Ctx, which: int, cx, cy: f32, color: cui.CUI_Color, maximized: bool) {
@@ -629,52 +712,57 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         fr := cui.CUI_Rect{rect.x, fy, rect.w, fh}
         cui.cui_draw_rect(ui, fr, cui.cui_corners_all(0), col.find_bg)
         cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, fy + fh - 1, rect.w, 1}, cui.cui_corners_all(0), col.border)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, fy + 8, col.secondary, "查找:")
-        f0 := find_field_rect(g, rect.w, 0)
+        if g.replace_open {
+            cui.cui_draw_rect(ui, cui.CUI_Rect{rect.x, fy + FIND_ROW_H - 1, rect.w, 1}, cui.cui_corners_all(0), col.border)
+        }
+        draw_text_left_vcenter(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, rect.x + FIND_PAD_X, fy + FIND_ROW_H * 0.5, col.secondary, "查找:")
+        f0 := find_field_rect(ui, rect.w, 0)
         f0.x += rect.x
         f0.y += fy
-        cui.cui_draw_rect_border(ui, f0, cui.cui_corners_all(0), col.field_bg, g.focus_field == 1 ? col.menu_sel : col.field_border, 1)
-        draw_text_bytes(ui, cui.CUI_FONT_MONO, 12, f0.x + 6, f0.y + 4, col.fg, g.pattern[:])
+        draw_find_field(ui, f0, col, g.focus_field == 1, g.pattern[:], "输入搜索内容")
         if g.replace_open {
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 12, rect.x + 10, fy + FIND_ROW_H + 8, col.secondary, "替换:")
-            f1 := find_field_rect(g, rect.w, 1)
+            draw_text_left_vcenter(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, rect.x + FIND_PAD_X, fy + FIND_ROW_H * 1.5, col.secondary, "替换:")
+            f1 := find_field_rect(ui, rect.w, 1)
             f1.x += rect.x
             f1.y += fy
-            cui.cui_draw_rect_border(ui, f1, cui.cui_corners_all(0), col.field_bg, g.focus_field == 2 ? col.menu_sel : col.field_border, 1)
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, 12, f1.x + 6, f1.y + 4, col.fg, g.replacement[:])
+            draw_find_field(ui, f1, col, g.focus_field == 2, g.replacement[:], "输入替换内容")
         }
-        toggles := []string{"Aa", "W", ".*"}
-        for i in 0 ..< 3 {
-            r := find_btn_rect(g, rect.w, i)
+        for i in 0 ..< 5 {
+            r := find_btn_rect(ui, rect.w, i)
             r.x += rect.x
             r.y += fy
             active := (i == 0 && g.opts.match_case) || (i == 1 && g.opts.whole_word) || (i == 2 && g.opts.use_regex)
-            bg := active ? col.menu_sel : col.menu_drop
-            fg := active ? col.menu_sel_fg : col.menu_fg
-            cui.cui_draw_rect(ui, r, cui.cui_corners_all(0), bg)
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, r.x + 7, r.y + 5, fg, toggles[i])
+            primary := i == 3
+            hovered := in_rect(r, g.mouse_x, g.mouse_y)
+            bg := col.btn_bg
+            fg := col.menu_fg
+            if active || primary {
+                bg = hovered ? col.accent_hover : col.menu_sel
+                fg = col.menu_sel_fg
+            } else if hovered {
+                bg = col.btn_hover
+            }
+            cui.cui_draw_rect(ui, r, cui.cui_corners_all(4), bg)
+            draw_text_in_rect(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, r, fg, find_btn_label(i))
         }
-        bnext := find_btn_rect(g, rect.w, 3)
-        bnext.x += rect.x
-        bnext.y += fy
-        cui.cui_draw_rect(ui, bnext, cui.cui_corners_all(0), col.menu_sel)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 11, bnext.x + 9, bnext.y + 5, col.menu_sel_fg, "下一个")
-        bclose := find_btn_rect(g, rect.w, 4)
-        bclose.x += rect.x
-        bclose.y += fy
-        cui.cui_draw_rect(ui, bclose, cui.cui_corners_all(0), col.menu_drop)
-        draw_text_lit(ui, cui.CUI_FONT_BODY, 11, bclose.x + 9, bclose.y + 5, col.menu_fg, "关闭")
         if g.replace_open {
-            br := find_btn_rect(g, rect.w, 5)
-            br.x += rect.x
-            br.y += fy
-            cui.cui_draw_rect(ui, br, cui.cui_corners_all(0), col.menu_drop)
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, br.x + 12, br.y + 5, col.menu_fg, "替换")
-            ba := find_btn_rect(g, rect.w, 6)
-            ba.x += rect.x
-            ba.y += fy
-            cui.cui_draw_rect(ui, ba, cui.cui_corners_all(0), col.menu_drop)
-            draw_text_lit(ui, cui.CUI_FONT_BODY, 11, ba.x + 7, ba.y + 5, col.menu_fg, "全部")
+            for i in 5 ..< 7 {
+                r := find_btn_rect(ui, rect.w, i)
+                r.x += rect.x
+                r.y += fy
+                primary := i == 6
+                hovered := in_rect(r, g.mouse_x, g.mouse_y)
+                bg := col.btn_bg
+                fg := col.menu_fg
+                if primary {
+                    bg = hovered ? col.accent_hover : col.menu_sel
+                    fg = col.menu_sel_fg
+                } else if hovered {
+                    bg = col.btn_hover
+                }
+                cui.cui_draw_rect(ui, r, cui.cui_corners_all(4), bg)
+                draw_text_in_rect(ui, cui.CUI_FONT_BODY, FIND_FONT_SIZE, r, fg, find_btn_label(i))
+            }
         }
     }
 
