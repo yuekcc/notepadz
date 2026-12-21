@@ -113,11 +113,12 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 构建命令：
 
 ```
-odin build src/gui -out:build/edit-cui.exe -o:speed ^
-  -extra-linker-flags:"user32.lib gdi32.lib opengl32.lib shell32.lib imm32.lib dwmapi.lib comdlg32.lib ole32.lib advapi32.lib psapi.lib"
+./build.sh
 ```
 
-截图：`CUI_SCREENSHOT=reports/gui_screenshot.png CUI_SCREENSHOT_FRAMES=15 ./build/edit-cui.exe testdata/fixtures/sample.rs`，得到 `reports/gui_screenshot.png`（1375×900，138 KB）。
+脚本会先通过 `build/build_cui_msvc.bat` 构建缺失的 `build/cui_msvc/cui.lib`，再用 `odin build src/gui` 生成 `build/edit-gui.exe`（`-subsystem:windows`，运行时不显示控制台窗口）。
+
+截图：`CUI_SCREENSHOT=reports/gui_screenshot.png CUI_SCREENSHOT_FRAMES=15 ./build/edit-gui.exe testdata/fixtures/sample.rs`，得到 `reports/gui_screenshot.png`（1375×900，138 KB）。
 
 自测（隐藏窗口、软件渲染，通过 CUI 输入 API 注入按键/文本）：打开文件 → Ctrl+Home → 输入 `XYZ` → Ctrl+Z 撤销 → Ctrl+Y 重做 → Ctrl+H 打开替换栏 → 输入 `alpha` → Tab 切到替换框 → 输入 `OMEGA` → Ctrl+Enter 全部替换 → Ctrl+S 保存。
 
@@ -155,6 +156,7 @@ odin build src/bench -out:build/trace_bench.exe -o:speed && ./build/trace_bench.
 ./scripts/run_diff.sh
 odin build src/proto_abi -out:build/proto_abi.exe -extra-linker-flags:"user32.lib gdi32.lib opengl32.lib shell32.lib imm32.lib dwmapi.lib comdlg32.lib ole32.lib advapi32.lib psapi.lib"
 ./build/proto_abi.exe > reports/odin_abi_layout.txt
-./build/edit-cui.exe --bench 300 testdata/large_3mb.rs
-./build/edit-cui.exe --selftest <file>
+./build.sh
+./build/edit-gui.exe --bench 300 testdata/large_3mb.rs
+./build/edit-gui.exe --selftest <file>
 ```
