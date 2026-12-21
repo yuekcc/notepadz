@@ -1,0 +1,9 @@
+build/*
+!build/*.bat
+ref_driver/target/
+tools/unicode-gen/target/
+testdata/out_*.txt
+*.exe
+*.obj
+*.lib
+*.pdb
