@@ -118,6 +118,8 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 
 脚本会先通过 `build/build_cui_msvc.bat` 构建缺失的 `build/cui_msvc/cui.lib`，再用 `odin build src/gui` 生成 `build/edit-gui.exe`（`-subsystem:windows`，运行时不显示控制台窗口）。
 
+标题栏为自绘（`src/gui/titlebar.odin` 与 `src/gui/render.odin`）：去掉系统标题栏，保留原生拖动、双击最大化/还原、边缘缩放和 DWM 圆角阴影；绘制标题文字与最小化/最大化/关闭按钮，按钮悬停有高亮（关闭按钮为红色），标题栏区域通过 `WM_NCHITTEST` 返回 `HTCAPTION` 交给系统处理拖动。最大化时按工作区和边框尺寸修正客户区，不遮挡任务栏。
+
 截图：`CUI_SCREENSHOT=reports/gui_screenshot.png CUI_SCREENSHOT_FRAMES=15 ./build/edit-gui.exe testdata/fixtures/sample.rs`，得到 `reports/gui_screenshot.png`（1375×900，138 KB）。
 
 自测（隐藏窗口、软件渲染，通过 CUI 输入 API 注入按键/文本）：打开文件 → Ctrl+Home → 输入 `XYZ` → Ctrl+Z 撤销 → Ctrl+Y 重做 → Ctrl+H 打开替换栏 → 输入 `alpha` → Tab 切到替换框 → 输入 `OMEGA` → Ctrl+Enter 全部替换 → Ctrl+S 保存。

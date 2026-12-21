@@ -112,6 +112,10 @@ CUI_RENDERER_AUTO :: 0
 CUI_RENDERER_OPENGL :: 1
 CUI_RENDERER_SOFTWARE :: 2
 
+CUI_WINDOW_NORMAL :: 0
+CUI_WINDOW_MAXIMIZED :: 1
+CUI_WINDOW_MINIMIZED :: 2
+
 CUI_ACCENT_NEUTRAL :: 0
 CUI_ACCENT_VIOLET :: 1
 CUI_ACCENT_BLUE :: 2
@@ -237,6 +241,11 @@ foreign cui_lib {
     cui_app_set_title :: proc(app: ^CUI_App, title: cstring) ---
     cui_app_set_size :: proc(app: ^CUI_App, width, height: i32) ---
     cui_app_size :: proc(app: ^CUI_App) -> CUI_Vec2 ---
+    cui_app_maximize :: proc(app: ^CUI_App) ---
+    cui_app_minimize :: proc(app: ^CUI_App) ---
+    cui_app_restore :: proc(app: ^CUI_App) ---
+    cui_app_window_state :: proc(app: ^CUI_App) -> i32 ---
+    cui_app_native_window :: proc(app: ^CUI_App) -> rawptr ---
     cui_app_file_dialog :: proc(app: ^CUI_App, opts: ^CUI_File_Dialog_Opts, out: [^]u8, cap: uint) -> bool ---
     cui_app_screenshot :: proc(app: ^CUI_App, rgba: rawptr, width, height: i32) -> bool ---
     cui_app_is_software :: proc(app: ^CUI_App) -> bool ---
@@ -273,6 +282,7 @@ foreign cui_lib {
     cui_draw_rect :: proc(ui: ^CUI_Ctx, r: CUI_Rect, radius: CUI_Corners, fill: CUI_Color) ---
     cui_draw_rect_border :: proc(ui: ^CUI_Ctx, r: CUI_Rect, radius: CUI_Corners, fill, border: CUI_Color, border_width: f32) ---
     cui_draw_text :: proc(ui: ^CUI_Ctx, font: i32, size: f32, pos: CUI_Vec2, color: CUI_Color, text: cstring, len: i32) ---
+    cui_draw_line :: proc(ui: ^CUI_Ctx, a, b: CUI_Vec2, thickness: f32, color: CUI_Color) ---
     cui_draw_icon :: proc(ui: ^CUI_Ctx, icon: cstring, r: CUI_Rect, size: f32, color: CUI_Color) ---
     cui_push_clip :: proc(ui: ^CUI_Ctx, r: CUI_Rect) ---
     cui_pop_clip :: proc(ui: ^CUI_Ctx) ---

@@ -3,6 +3,9 @@ package main
 import cui "../cui"
 import ec "../edit_core"
 
+TITLE_H :: f32(32)
+TITLE_BTN_W :: f32(46)
+TITLE_FONT_SIZE :: f32(13)
 MENU_H :: f32(30)
 STATUS_H :: f32(26)
 FIND_ROW_H :: f32(32)
@@ -190,6 +193,7 @@ GUI :: struct {
     tab_size: int,
     lang_auto: bool,
     status_rects: [4]cui.CUI_Rect,
+    maximized: bool,
 }
 
 Paint_Colors :: struct {
@@ -199,6 +203,7 @@ Paint_Colors :: struct {
     menu_drop, menu_border, status_bg, status_fg: cui.CUI_Color,
     find_bg, field_bg, field_border, border: cui.CUI_Color,
     panel_bg, panel_border: cui.CUI_Color,
+    title_bg, title_fg, title_inactive, title_hover, title_close_hover, title_icon: cui.CUI_Color,
     syntax: [13]cui.CUI_Color,
 }
 
@@ -228,6 +233,12 @@ paint_colors :: proc "contextless" (ui: ^cui.CUI_Ctx) -> Paint_Colors {
     c.border = cui.CUI_Color{0x4A, 0x4A, 0x4A, 0xFF}
     c.panel_bg = cui.CUI_Color{0x46, 0x48, 0x48, 0xFF}
     c.panel_border = cui.CUI_Color{0xC8, 0xC8, 0xC8, 0xFF}
+    c.title_bg = cui.CUI_Color{0x22, 0x42, 0x53, 0xFF}
+    c.title_fg = cui.CUI_Color{0xE8, 0xEE, 0xF2, 0xFF}
+    c.title_inactive = cui.CUI_Color{0x93, 0xA6, 0xB0, 0xFF}
+    c.title_hover = cui.CUI_Color{0x38, 0x62, 0x79, 0xFF}
+    c.title_close_hover = cui.CUI_Color{0xC4, 0x2B, 0x1C, 0xFF}
+    c.title_icon = cui.CUI_Color{0xFF, 0xFF, 0xFF, 0xFF}
     c.syntax[ec.Highlight_Kind.Text] = c.fg
     c.syntax[ec.Highlight_Kind.Comment] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
     c.syntax[ec.Highlight_Kind.String] = cui.CUI_Color{0x9E, 0xCE, 0x6A, 0xFF}
@@ -309,7 +320,7 @@ menu_title_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f3
         label := menu_title(m)
         w := text_width(ui, cui.CUI_FONT_MEDIUM, MENU_FONT_SIZE, label) + 24
         if m == menu {
-            return cui.CUI_Rect{x, 0, w, MENU_H}
+            return cui.CUI_Rect{x, TITLE_H, w, MENU_H}
         }
         x += w
     }
@@ -328,7 +339,7 @@ menu_dropdown_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw:
         if need > w do w = need
     }
     h := f32(8) + f32(len(items)) * MENU_ITEM_H + f32(6)
-    return cui.CUI_Rect{tr.x, MENU_H, w, h}
+    return cui.CUI_Rect{tr.x, TITLE_H + MENU_H, w, h}
 }
 
 menu_item_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, index: int, vw: f32) -> cui.CUI_Rect {
@@ -337,11 +348,23 @@ menu_item_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, index: 
 }
 
 menu_hit_title :: proc "contextless" (ui: ^cui.CUI_Ctx, vw: f32, x, y: f32) -> int {
-    if y < 0 || y >= MENU_H do return -1
+    if y < TITLE_H || y >= TITLE_H + MENU_H do return -1
     for i in 0 ..< 4 {
         if in_rect(menu_title_rect(ui, menu_kind_at(i), vw), x, y) do return i
     }
     return -1
+}
+
+title_min_rect :: proc "contextless" (vw: f32) -> cui.CUI_Rect {
+    return cui.CUI_Rect{vw - TITLE_BTN_W * 3, 0, TITLE_BTN_W, TITLE_H}
+}
+
+title_max_rect :: proc "contextless" (vw: f32) -> cui.CUI_Rect {
+    return cui.CUI_Rect{vw - TITLE_BTN_W * 2, 0, TITLE_BTN_W, TITLE_H}
+}
+
+title_close_rect :: proc "contextless" (vw: f32) -> cui.CUI_Rect {
+    return cui.CUI_Rect{vw - TITLE_BTN_W, 0, TITLE_BTN_W, TITLE_H}
 }
 
 menu_hit_item :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f32, x, y: f32) -> int {
@@ -440,10 +463,10 @@ picker_panel_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, kind: Picker
         w := vp.x - 80
         if w > 980 do w = 980
         if w < 280 do w = vp.x - 20
-        h := vp.y - MENU_H - STATUS_H - 40
+        h := vp.y - TITLE_H - MENU_H - STATUS_H - 40
         if h > 760 do h = 760
         if h < 160 do h = 160
-        return cui.CUI_Rect{(vp.x - w) * 0.5, MENU_H + 10, w, h}
+        return cui.CUI_Rect{(vp.x - w) * 0.5, TITLE_H + MENU_H + 10, w, h}
     case .Encoding:
         w := f32(200)
         h := f32(10) + f32(len(ENCODING_NAMES)) * PICKER_MENU_ROW_H + f32(8)
@@ -516,14 +539,75 @@ indent_size_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, value: int) -
     return cui.CUI_Rect{x, p.y + 8 + f32(value - 1) * PICKER_INDENT_ROW_H, p.w - (x - p.x) - 8, PICKER_INDENT_ROW_H}
 }
 
+title_v2 :: proc "contextless" (x, y: f32) -> cui.CUI_Vec2 { return cui.CUI_Vec2{x, y} }
+
+draw_title_icon :: proc "contextless" (ui: ^cui.CUI_Ctx, which: int, cx, cy: f32, color: cui.CUI_Color, maximized: bool) {
+    switch which {
+    case 0:
+        cui.cui_draw_line(ui, title_v2(cx - 5, cy), title_v2(cx + 5, cy), 1.2, color)
+    case 1:
+        if maximized {
+            cui.cui_draw_line(ui, title_v2(cx - 1, cy - 5), title_v2(cx + 5, cy - 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx + 5, cy - 5), title_v2(cx + 5, cy + 1), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 3), title_v2(cx + 3, cy - 3), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 3), title_v2(cx - 5, cy + 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx - 5, cy + 5), title_v2(cx + 3, cy + 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx + 3, cy + 5), title_v2(cx + 3, cy - 1), 1.2, color)
+        } else {
+            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 5), title_v2(cx + 5, cy - 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx + 5, cy - 5), title_v2(cx + 5, cy + 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx - 5, cy + 5), title_v2(cx + 5, cy + 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 5), title_v2(cx - 5, cy + 5), 1.2, color)
+        }
+    case 2:
+        cui.cui_draw_line(ui, title_v2(cx - 5, cy - 5), title_v2(cx + 5, cy + 5), 1.2, color)
+        cui.cui_draw_line(ui, title_v2(cx - 5, cy + 5), title_v2(cx + 5, cy - 5), 1.2, color)
+    }
+}
+
 paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     g_ptr := (cast(^rawptr)user)^
     g := cast(^GUI)g_ptr
     col := paint_colors(ui)
     cui.cui_draw_rect(ui, rect, cui.cui_corners_all(0), col.bg)
 
+    // title bar
+    tb := cui.CUI_Rect{rect.x, rect.y, rect.w, TITLE_H}
+    cui.cui_draw_rect(ui, tb, cui.cui_corners_all(0), col.title_bg)
+    title_fg := titlebar_active() ? col.title_fg : col.title_inactive
+    if g.title_len > 0 {
+        clip := cui.CUI_Rect{rect.x + PAD_X, rect.y, rect.w - TITLE_BTN_W * 3 - PAD_X * 2, TITLE_H}
+        if clip.w > 0 {
+            cui.cui_push_clip(ui, clip)
+            tw := bytes_width(ui, cui.CUI_FONT_MEDIUM, TITLE_FONT_SIZE, g.title_buf[:g.title_len])
+            draw_text_bytes(ui, cui.CUI_FONT_MEDIUM, TITLE_FONT_SIZE, rect.x + (rect.w - tw) * 0.5, rect.y + 8, title_fg, g.title_buf[:g.title_len])
+            cui.cui_pop_clip(ui)
+        }
+    }
+    btns := [3]cui.CUI_Rect{title_min_rect(rect.w), title_max_rect(rect.w), title_close_rect(rect.w)}
+    mouse_x, mouse_y, has_mouse := titlebar_cursor_pos()
+    for b, i in btns {
+        hovered := has_mouse && in_rect(cui.CUI_Rect{b.x + rect.x, b.y + rect.y, b.w, b.h}, mouse_x, mouse_y)
+        bg := col.title_bg
+        fg := col.title_icon
+        if hovered {
+            if i == 2 {
+                bg = col.title_close_hover
+            } else {
+                bg = col.title_hover
+            }
+        }
+        r := b
+        r.x += rect.x
+        r.y += rect.y
+        if hovered {
+            cui.cui_draw_rect(ui, r, cui.cui_corners_all(0), bg)
+        }
+        draw_title_icon(ui, i, r.x + r.w * 0.5, r.y + r.h * 0.5, fg, g.maximized)
+    }
+
     // menu bar
-    mb := cui.CUI_Rect{rect.x, rect.y, rect.w, MENU_H}
+    mb := cui.CUI_Rect{rect.x, rect.y + TITLE_H, rect.w, MENU_H}
     cui.cui_draw_rect(ui, mb, cui.cui_corners_all(0), col.menu_bg)
     for i in 0 ..< 4 {
         mk := menu_kind_at(i)
@@ -540,7 +624,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
 
     // find bar
     if g.find_open {
-        fy := rect.y + MENU_H
+        fy := rect.y + TITLE_H + MENU_H
         fh := find_panel_height(g)
         fr := cui.CUI_Rect{rect.x, fy, rect.w, fh}
         cui.cui_draw_rect(ui, fr, cui.cui_corners_all(0), col.find_bg)

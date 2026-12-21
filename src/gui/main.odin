@@ -498,7 +498,7 @@ handle_picker :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool) -> 
 handle_find_click :: proc(g: ^GUI, x, y: f32) -> bool {
     if !g.find_open do return false
     vw := g.viewport.x
-    fy := MENU_H
+    fy := TITLE_H + MENU_H
     // fields
     f0 := find_field_rect(g, vw, 0)
     f0.y += fy
@@ -659,6 +659,24 @@ gui_move_horizontal :: proc(g: ^GUI, delta: ec.Coord, ctrl, shift: bool) {
     }
 }
 
+handle_titlebar_click :: proc(g: ^GUI, mx, my: f32) -> bool {
+    if in_rect(title_close_rect(g.viewport.x), mx, my) {
+        cui.cui_app_quit(g.app)
+    } else if in_rect(title_max_rect(g.viewport.x), mx, my) {
+        if g.maximized {
+            cui.cui_app_restore(g.app)
+        } else {
+            cui.cui_app_maximize(g.app)
+        }
+    } else if in_rect(title_min_rect(g.viewport.x), mx, my) {
+        cui.cui_app_minimize(g.app)
+    } else {
+        return false
+    }
+    g.menu_open = .None
+    return true
+}
+
 handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     // viewport and mouse wheel
     g.viewport = cui.cui_viewport_size(ui)
@@ -682,7 +700,13 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     }
 
     clicked := cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT)
-    if handle_picker(g, ui, mx, my, clicked) do return
+    g.maximized = cui.cui_app_window_state(g.app) == cui.CUI_WINDOW_MAXIMIZED
+    title_handled := false
+    if clicked && my < TITLE_H {
+        title_handled = handle_titlebar_click(g, mx, my)
+        g.dragging = false
+    }
+    if !title_handled && handle_picker(g, ui, mx, my, clicked) do return
 
     if g.pending_scroll > 0.01 || g.pending_scroll < -0.01 {
         steps := int(g.pending_scroll * 3.0)
@@ -699,27 +723,29 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     // mouse clicks
     mouse_down := cui.cui_mouse_down(ui, cui.CUI_MOUSE_LEFT)
     if clicked {
-        handled_click := false
-        title_idx := menu_hit_title(ui, g.viewport.x, mx, my)
-        if title_idx >= 0 {
-            mk := menu_kind_at(title_idx)
-            if g.menu_open == mk {
+        handled_click := title_handled
+        if !handled_click {
+            title_idx := menu_hit_title(ui, g.viewport.x, mx, my)
+            if title_idx >= 0 {
+                mk := menu_kind_at(title_idx)
+                if g.menu_open == mk {
+                    g.menu_open = .None
+                } else {
+                    g.menu_open = mk
+                }
+                handled_click = true
+                g.dragging = false
+            } else if g.menu_open != .None {
+                item_idx := menu_hit_item(ui, g.menu_open, g.viewport.x, mx, my)
+                menu := g.menu_open
                 g.menu_open = .None
-            } else {
-                g.menu_open = mk
+                if item_idx >= 0 {
+                    items := menu_items(menu)
+                    run_menu_action(g, ui, items[item_idx].action)
+                }
+                handled_click = true
+                g.dragging = false
             }
-            handled_click = true
-            g.dragging = false
-        } else if g.menu_open != .None {
-            item_idx := menu_hit_item(ui, g.menu_open, g.viewport.x, mx, my)
-            menu := g.menu_open
-            g.menu_open = .None
-            if item_idx >= 0 {
-                items := menu_items(menu)
-                run_menu_action(g, ui, items[item_idx].action)
-            }
-            handled_click = true
-            g.dragging = false
         }
         if !handled_click && handle_find_click(g, mx, my) {
             handled_click = true
@@ -1130,7 +1156,7 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         g.cell_h = ROW_H
     }
     fh := find_panel_height(g)
-    g.editor_rect = cui.CUI_Rect{0, MENU_H + fh, g.viewport.x, g.viewport.y - MENU_H - fh - STATUS_H}
+    g.editor_rect = cui.CUI_Rect{0, TITLE_H + MENU_H + fh, g.viewport.x, g.viewport.y - TITLE_H - MENU_H - fh - STATUS_H}
     if g.editor_rect.h < 40 do g.editor_rect.h = 40
 
     cols := int((g.editor_rect.w - 2 * PAD_X) / g.cell_w)
@@ -1298,6 +1324,7 @@ main :: proc() {
         os.exit(1)
     }
     g.app = app
+    titlebar_attach(app, desc.min_width, desc.min_height)
     ui := cui.cui_app_ui(app)
     cui.cui_set_input_hook(ui, input_hook, rawptr(g))
     configure_font(ui)
