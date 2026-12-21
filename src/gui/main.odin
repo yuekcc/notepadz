@@ -1,0 +1,1088 @@
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:sys/windows"
+import "core:time"
+import cui "../cui"
+import ec "../edit_core"
+
+APP_TITLE :: "Edit CUI"
+
+input_hook :: proc "c" (ui: ^cui.CUI_Ctx, ev: ^cui.CUI_Input_Event, user: rawptr) -> bool {
+    _ = ui
+    g := cast(^GUI)user
+    if ev.kind == cui.CUI_INPUT_TEXT {
+        if ev.text != nil {
+            n := min(len(ev.text), len(g.pending_text) - g.pending_text_len)
+            p := cast([^]u8)ev.text
+            g.pending_text_len += copy(g.pending_text[g.pending_text_len:], p[:n])
+        }
+    } else if ev.kind == cui.CUI_INPUT_SCROLL {
+        g.pending_scroll += ev.delta.y
+    }
+    return false
+}
+
+set_status :: proc(g: ^GUI, s: string) {
+    g.status_len = copy(g.status_buf[:], transmute([]u8)s)
+}
+
+set_status_fmt :: proc(g: ^GUI, format: string, args: ..any) {
+    s := fmt.bprintf(g.status_buf[:], format, ..args)
+    g.status_len = len(s)
+}
+
+update_title :: proc(g: ^GUI) {
+    pos := 0
+    if ec.text_buffer_is_dirty(&g.buf) {
+        pos = append_lit(g.title_buf[:], pos, "* ")
+    }
+    if g.has_file {
+        pos = append_bytes(g.title_buf[:], pos, g.filename[:])
+    } else {
+        pos = append_lit(g.title_buf[:], pos, "Untitled")
+    }
+    pos = append_lit(g.title_buf[:], pos, " - ")
+    pos = append_lit(g.title_buf[:], pos, APP_TITLE)
+    if pos >= len(g.title_buf) - 1 do pos = len(g.title_buf) - 2
+    g.title_len = pos
+    g.title_buf[pos] = 0
+    if pos != g.title_prev_len || string(g.title_buf[:pos]) != string(g.title_prev[:pos]) {
+        copy(g.title_prev[:pos], g.title_buf[:pos])
+        g.title_prev_len = pos
+        cui.cui_app_set_title(g.app, cast(cstring)raw_data(g.title_buf[:]))
+    }
+}
+
+update_status :: proc(g: ^GUI) {
+    cur := g.buf.cursor.logical_pos
+    dirty := ec.text_buffer_is_dirty(&g.buf) ? "modified" : "saved"
+    eol := ec.text_buffer_is_crlf(&g.buf) ? "CRLF" : "LF"
+    wrap := g.wrap_enabled ? "wrap on" : "wrap off"
+    buf := g.status_buf[:]
+    pos := 0
+    pos = append_lit(buf, pos, "Ln ")
+    pos = int_bytes(buf, pos, int(cur.y) + 1)
+    pos = append_lit(buf, pos, ", Col ")
+    pos = int_bytes(buf, pos, int(cur.x) + 1)
+    pos = append_lit(buf, pos, " | ")
+    pos = append_bytes(buf, pos, transmute([]u8)ec.text_buffer_encoding(&g.buf))
+    pos = append_lit(buf, pos, " | ")
+    pos = append_lit(buf, pos, eol)
+    pos = append_lit(buf, pos, " | ")
+    pos = append_lit(buf, pos, wrap)
+    pos = append_lit(buf, pos, " | ")
+    pos = append_lit(buf, pos, dirty)
+    g.status_len = pos
+    if pos < len(g.status_buf) do g.status_buf[pos] = 0
+}
+
+gui_open_path :: proc(g: ^GUI, path: string) -> bool {
+    if !ec.text_buffer_read_file_path(&g.buf, path, "", false) {
+        set_status_fmt(g, "Open failed: %s", path)
+        return false
+    }
+    clear(&g.filename)
+    append(&g.filename, ..transmute([]u8)path)
+    g.has_file = true
+    g.lang_id = ec.language_id_for_filename(path)
+    g.top_line = 0
+    g.layout_dirty = true
+    g.editor_cols = -1
+    set_status_fmt(g, "Opened %s", path)
+    return true
+}
+
+gui_save_path :: proc(g: ^GUI, path: string) -> bool {
+    if !ec.text_buffer_write_file_path(&g.buf, path) {
+        set_status_fmt(g, "Save failed: %s", path)
+        return false
+    }
+    clear(&g.filename)
+    append(&g.filename, ..transmute([]u8)path)
+    g.has_file = true
+    g.lang_id = ec.language_id_for_filename(path)
+    set_status_fmt(g, "Saved %s", path)
+    return true
+}
+
+gui_save :: proc(g: ^GUI) {
+    if g.has_file {
+        gui_save_path(g, string(g.filename[:]))
+    } else {
+        gui_save_as(g)
+    }
+}
+
+gui_open_dialog :: proc(g: ^GUI) {
+    opts := cui.CUI_File_Dialog_Opts{
+        kind = cui.CUI_FILE_OPEN,
+        title = "Open file",
+        filter_name = "Text / source",
+        filter = "txt;rs;odin;c;h;cpp;go;py;js;json;md;sql;sh;toml;yaml;yml;xml;ini;conf",
+    }
+    buf: [1024]u8
+    if cui.cui_app_file_dialog(g.app, &opts, &buf[0], len(buf)) {
+        path := string(buf[:len(cast(cstring)&buf[0])])
+        _ = gui_open_path(g, path)
+    }
+}
+
+gui_save_as :: proc(g: ^GUI) {
+    opts := cui.CUI_File_Dialog_Opts{
+        kind = cui.CUI_FILE_SAVE,
+        title = "Save file as",
+        filter_name = "Text / source",
+        filter = "txt;rs;odin;c;h;cpp;go;py;js;json;md;sql;sh;toml;yaml;yml;xml;ini;conf",
+    }
+    buf: [1024]u8
+    if cui.cui_app_file_dialog(g.app, &opts, &buf[0], len(buf)) {
+        path := string(buf[:len(cast(cstring)&buf[0])])
+        _ = gui_save_path(g, path)
+    }
+}
+
+gui_find_next :: proc(g: ^GUI) {
+    if len(g.pattern) == 0 do return
+    if ec.text_buffer_find_and_select(&g.buf, string(g.pattern[:]), g.opts) {
+        set_status(g, "Found")
+        cur_y := int(g.buf.cursor.logical_pos.y)
+        if cur_y < g.top_line do g.top_line = cur_y
+    } else {
+        set_status(g, "Search error")
+    }
+}
+
+gui_replace_one :: proc(g: ^GUI) {
+    if len(g.pattern) == 0 do return
+    if ec.text_buffer_find_and_replace(&g.buf, string(g.pattern[:]), g.opts, g.replacement[:]) {
+        g.layout_dirty = true
+        set_status(g, "Replaced")
+    } else {
+        set_status(g, "Search error")
+    }
+}
+
+gui_replace_all :: proc(g: ^GUI) {
+    if len(g.pattern) == 0 do return
+    if ec.text_buffer_find_and_replace_all(&g.buf, string(g.pattern[:]), g.opts, g.replacement[:]) {
+        g.layout_dirty = true
+        set_status(g, "Replaced all")
+    } else {
+        set_status(g, "Search error")
+    }
+}
+
+gui_copy_cut :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, do_delete: bool) {
+    out, has := ec.text_buffer_extract_selection_public(&g.buf, do_delete)
+    if !has {
+        if len(out) > 0 do delete(out)
+        return
+    }
+    text := strings.clone_to_cstring(string(out[:]), context.temp_allocator)
+    cui.cui_set_clipboard_text(ui, text)
+    if len(out) > 0 do delete(out)
+    if do_delete {
+        g.layout_dirty = true
+    }
+    set_status(g, do_delete ? "Cut" : "Copied")
+}
+
+gui_paste :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
+    cs := cui.cui_get_clipboard_text(ui)
+    if cs == nil do return
+    n := len(cs)
+    if n == 0 do return
+    ec.text_buffer_write_raw(&g.buf, (cast([^]u8)cs)[:n])
+    g.layout_dirty = true
+    set_status(g, "Pasted")
+}
+
+gui_undo_redo :: proc(g: ^GUI, redo: bool) {
+    if redo {
+        ec.text_buffer_redo(&g.buf)
+    } else {
+        ec.text_buffer_undo(&g.buf)
+    }
+    g.layout_dirty = true
+}
+
+gui_do_find_action :: proc(g: ^GUI, action: int) {
+    switch action {
+    case 0:
+        gui_find_next(g)
+    case 1:
+        gui_replace_one(g)
+    case 2:
+        gui_replace_all(g)
+    case 3:
+        g.find_open = false
+        g.focus_field = 0
+        set_status(g, "Closed find")
+    }
+}
+
+gui_open_action :: proc(g: ^GUI, which: int) {
+    switch which {
+    case 0:
+        gui_open_dialog(g)
+    case 1:
+        gui_save(g)
+    case 2:
+        gui_undo_redo(g, false)
+    case 3:
+        gui_undo_redo(g, true)
+    case 4:
+        g.find_open = true
+        g.replace_open = false
+        g.focus_field = 1
+        set_status(g, "Find")
+    case 5:
+        g.wrap_enabled = !g.wrap_enabled
+        set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
+    }
+}
+
+handle_find_click :: proc(g: ^GUI, x, y: f32) -> bool {
+    if !g.find_open do return false
+    vw := g.viewport.x
+    fy := TOOLBAR_H
+    // fields
+    f0 := find_field_rect(g, vw, 0)
+    f0.y += fy
+    if in_rect(f0, x, y) {
+        g.focus_field = 1
+        return true
+    }
+    if g.replace_open {
+        f1 := find_field_rect(g, vw, 1)
+        f1.y += fy
+        if in_rect(f1, x, y) {
+            g.focus_field = 2
+            return true
+        }
+    }
+    // toggles / buttons
+    if in_rect(shift_rect(find_btn_rect(g, vw, 0), 0, fy), x, y) {
+        g.opts.match_case = !g.opts.match_case
+        return true
+    }
+    if in_rect(shift_rect(find_btn_rect(g, vw, 1), 0, fy), x, y) {
+        g.opts.whole_word = !g.opts.whole_word
+        return true
+    }
+    if in_rect(shift_rect(find_btn_rect(g, vw, 2), 0, fy), x, y) {
+        g.opts.use_regex = !g.opts.use_regex
+        return true
+    }
+    if in_rect(shift_rect(find_btn_rect(g, vw, 3), 0, fy), x, y) {
+        gui_do_find_action(g, 0)
+        return true
+    }
+    if in_rect(shift_rect(find_btn_rect(g, vw, 4), 0, fy), x, y) {
+        gui_do_find_action(g, 3)
+        return true
+    }
+    if g.replace_open {
+        if in_rect(shift_rect(find_btn_rect(g, vw, 5), 0, fy), x, y) {
+            gui_do_find_action(g, 1)
+            return true
+        }
+        if in_rect(shift_rect(find_btn_rect(g, vw, 6), 0, fy), x, y) {
+            gui_do_find_action(g, 2)
+            return true
+        }
+    }
+    return false
+}
+
+shift_rect :: proc(r: cui.CUI_Rect, dx, dy: f32) -> cui.CUI_Rect {
+    return cui.CUI_Rect{r.x + dx, r.y + dy, r.w, r.h}
+}
+
+rune_approx_width :: proc(r: rune) -> int {
+    if r == '\t' do return 0
+    p := ec.ucd_grapheme_cluster_lookup(r)
+    w := ec.ucd_grapheme_cluster_character_width(p, 1)
+    if w < 0 do w = 0
+    if w > 2 do w = 2
+    return w
+}
+
+row_for_mouse :: proc(g: ^GUI, mx, my: f32) -> (row: ^Row_Render, col: int, ok: bool) {
+    if len(g.rows) == 0 do return nil, 0, false
+    if mx < g.editor_rect.x || mx >= g.editor_rect.x + g.editor_rect.w do return nil, 0, false
+    if my < g.editor_rect.y || my >= g.editor_rect.y + g.editor_rect.h do return nil, 0, false
+    ri := int((my - g.editor_rect.y - PAD_Y) / ROW_H)
+    if ri < 0 || ri >= g.rows_len do return nil, 0, false
+    code_left := g.editor_rect.x + f32(g.margin_cols) * g.cell_w
+    col = int((mx - code_left) / g.cell_w + 0.5)
+    if col < 0 do col = 0
+    return &g.rows[ri], col, true
+}
+
+offset_for_row_col :: proc(g: ^GUI, row: ^Row_Render, target_col: int) -> int {
+    line_start := g.line_starts[row.logical_y]
+    line_end_raw := (row.logical_y + 1 < len(g.line_starts)) ? g.line_starts[row.logical_y + 1] : len(g.render_text)
+    content_end := line_end_raw
+    if content_end > line_start && g.render_text[content_end - 1] == '\n' do content_end -= 1
+    if content_end > line_start && g.render_text[content_end - 1] == '\r' do content_end -= 1
+    line := g.render_text[line_start:content_end]
+    if row.seg_start >= len(line) do return line_start + row.seg_start
+    seg := line[row.seg_start:min(row.seg_end, len(line))]
+    tab_size := int(ec.text_buffer_tab_size(&g.buf))
+    if tab_size < 1 do tab_size = 1
+    it := ec.Utf8_Chars{source = seg, offset = 0}
+    gcol := ec.Coord(row.col_start)
+    vcol := 0
+    for {
+        off := it.offset
+        r, ok := ec.utf8_chars_next(&it)
+        if !ok do break
+        if r == '\t' {
+            sp := tab_size - int(gcol % ec.Coord(tab_size))
+            if sp < 1 do sp = tab_size
+            if target_col < vcol + sp do return line_start + row.seg_start + off
+            vcol += sp
+            gcol += ec.Coord(sp)
+        } else {
+            w := rune_approx_width(r)
+            if w < 1 && r >= 0x20 do w = 1
+            if target_col < vcol + w do return line_start + row.seg_start + off
+            vcol += w
+            gcol += ec.Coord(w)
+        }
+    }
+    return line_start + row.seg_start + len(seg)
+}
+
+handle_editor_click :: proc(g: ^GUI, mx, my: f32, extend: bool) {
+    row, col, ok := row_for_mouse(g, mx, my)
+    if !ok do return
+    off := offset_for_row_col(g, row, col)
+    if extend {
+        ec.text_buffer_selection_update_offset(&g.buf, off)
+    } else {
+        ec.text_buffer_cursor_move_to_offset(&g.buf, off)
+    }
+}
+
+process_pending_text :: proc(g: ^GUI) {
+    if g.pending_text_len == 0 do return
+    filtered := make([dynamic]u8, context.temp_allocator)
+    for i in 0 ..< g.pending_text_len {
+        c := g.pending_text[i]
+        if c < 32 || c == 127 do continue
+        append(&filtered, c)
+    }
+    g.pending_text_len = 0
+    if len(filtered) == 0 do return
+    if g.find_open && g.focus_field == 1 {
+        append(&g.pattern, ..filtered[:])
+        return
+    }
+    if g.find_open && g.focus_field == 2 {
+        append(&g.replacement, ..filtered[:])
+        return
+    }
+    ec.text_buffer_write_canon(&g.buf, filtered[:])
+    g.layout_dirty = true
+}
+
+remove_last_utf8_rune :: proc(field: ^[dynamic]u8) {
+    n := len(field^)
+    if n == 0 do return
+    i := n - 1
+    for i > 0 && (field[i] & 0xC0) == 0x80 do i -= 1
+    resize(field, i)
+}
+
+gui_move_horizontal :: proc(g: ^GUI, delta: ec.Coord, ctrl, shift: bool) {
+    movement := ec.Cursor_Movement.Grapheme
+    if ctrl do movement = .Word
+    if shift {
+        ec.text_buffer_selection_update_delta(&g.buf, movement, delta)
+    } else {
+        ec.text_buffer_cursor_move_delta(&g.buf, movement, delta)
+    }
+}
+
+handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
+    // viewport and mouse wheel
+    g.viewport = cui.cui_viewport_size(ui)
+    if g.pending_scroll > 0.01 || g.pending_scroll < -0.01 {
+        steps := int(g.pending_scroll * 3.0)
+        if steps == 0 do steps = g.pending_scroll > 0 ? 1 : -1
+        g.top_line -= steps
+        ll := int(ec.text_buffer_logical_line_count(&g.buf))
+        if g.top_line < 0 do g.top_line = 0
+        if g.top_line >= ll do g.top_line = ll - 1
+        g.pending_scroll = 0
+    }
+
+    process_pending_text(g)
+
+    // mouse clicks
+    mx := cui.cui_mouse_pos(ui).x
+    my := cui.cui_mouse_pos(ui).y
+    clicked := cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT)
+    mouse_down := cui.cui_mouse_down(ui, cui.CUI_MOUSE_LEFT)
+    if clicked {
+        handled_click := false
+        for i in 0 ..< 6 {
+            r := toolbar_btn_rect(i, g.viewport.x)
+            if in_rect(r, mx, my) {
+                gui_open_action(g, i)
+                handled_click = true
+                g.dragging = false
+                break
+            }
+        }
+        if !handled_click && handle_find_click(g, mx, my) {
+            handled_click = true
+            g.dragging = false
+        }
+        if !handled_click {
+            if mx >= g.editor_rect.x && mx < g.editor_rect.x + g.editor_rect.w &&
+               my >= g.editor_rect.y && my < g.editor_rect.y + g.editor_rect.h {
+                g.focus_field = 0
+                handle_editor_click(g, mx, my, false)
+                g.dragging = true
+            }
+        }
+    } else if g.dragging && mouse_down {
+        handle_editor_click(g, mx, my, true)
+    } else if !mouse_down {
+        g.dragging = false
+    }
+
+    // keyboard shortcuts
+    if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY | cui.CUI_MOD_SHIFT, cui.CUI_KEY_S) {
+        gui_save_as(g)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_S) {
+        gui_save(g)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_O) {
+        gui_open_dialog(g)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_F) {
+        g.find_open = true
+        g.replace_open = false
+        g.focus_field = 1
+        set_status(g, "Find")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_H) {
+        g.find_open = true
+        g.replace_open = true
+        g.focus_field = 1
+        set_status(g, "Replace")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY | cui.CUI_MOD_SHIFT, cui.CUI_KEY_Z) {
+        gui_undo_redo(g, true)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Z) {
+        gui_undo_redo(g, false)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Y) {
+        gui_undo_redo(g, true)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_A) {
+        ec.text_buffer_select_all(&g.buf)
+        set_status(g, "Selected all")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_C) {
+        gui_copy_cut(g, ui, false)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_X) {
+        gui_copy_cut(g, ui, true)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_V) {
+        gui_paste(g, ui)
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_W) {
+        g.wrap_enabled = !g.wrap_enabled
+        set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_T) {
+        ec.text_buffer_set_overtype(&g.buf, !ec.text_buffer_is_overtype(&g.buf))
+        set_status(g, ec.text_buffer_is_overtype(&g.buf) ? "Overtype" : "Insert")
+    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Q) {
+        cui.cui_app_quit(g.app)
+        return
+    }
+
+    // find field keys
+    if g.find_open && g.focus_field != 0 {
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
+            g.find_open = false
+            g.focus_field = 0
+            set_status(g, "Closed find")
+            return
+        }
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_TAB) {
+            if g.replace_open {
+                g.focus_field = g.focus_field == 1 ? 2 : 1
+            }
+            return
+        }
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_BACKSPACE) {
+            if g.focus_field == 1 {
+                remove_last_utf8_rune(&g.pattern)
+            } else {
+                remove_last_utf8_rune(&g.replacement)
+            }
+            return
+        }
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
+            if (cui.cui_key_mods(ui) & cui.CUI_MOD_CTRL) != 0 {
+                gui_replace_all(g)
+            } else if g.focus_field == 1 {
+                gui_find_next(g)
+            } else {
+                gui_replace_one(g)
+            }
+            return
+        }
+        return
+    }
+
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
+        ec.text_buffer_clear_selection(&g.buf)
+        if g.find_open {
+            g.find_open = false
+            g.focus_field = 0
+        }
+    }
+
+    mods := cui.cui_key_mods(ui)
+    ctrl := (mods & cui.CUI_MOD_CTRL) != 0
+    shift := (mods & cui.CUI_MOD_SHIFT) != 0
+
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_LEFT) {
+        gui_move_horizontal(g, -1, ctrl, shift)
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_RIGHT) {
+        gui_move_horizontal(g, 1, ctrl, shift)
+    }
+    cur: ec.Point
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_UP) {
+        cur = g.buf.cursor.logical_pos
+        target := ec.Point{cur.x, max(cur.y - 1, 0)}
+        if shift {
+            ec.text_buffer_selection_update_logical(&g.buf, target)
+        } else {
+            ec.text_buffer_cursor_move_to_logical(&g.buf, target)
+        }
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_DOWN) {
+        cur = g.buf.cursor.logical_pos
+        ll := ec.text_buffer_logical_line_count(&g.buf)
+        target := ec.Point{cur.x, min(cur.y + 1, ll - 1)}
+        if shift {
+            ec.text_buffer_selection_update_logical(&g.buf, target)
+        } else {
+            ec.text_buffer_cursor_move_to_logical(&g.buf, target)
+        }
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_HOME) {
+        target: ec.Point
+        if ctrl {
+            target = ec.Point{0, 0}
+        } else {
+            cur = g.buf.cursor.logical_pos
+            target = ec.Point{0, cur.y}
+        }
+        if shift {
+            ec.text_buffer_selection_update_logical(&g.buf, target)
+        } else {
+            ec.text_buffer_cursor_move_to_logical(&g.buf, target)
+        }
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_END) {
+        target: ec.Point
+        if ctrl {
+            target = ec.POINT_MAX
+        } else {
+            cur = g.buf.cursor.logical_pos
+            target = ec.Point{9223372036854775807, cur.y}
+        }
+        if shift {
+            ec.text_buffer_selection_update_logical(&g.buf, target)
+        } else {
+            ec.text_buffer_cursor_move_to_logical(&g.buf, target)
+        }
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_PAGE_UP) || cui.cui_key_pressed(ui, cui.CUI_KEY_PAGE_DOWN) {
+        page := int((g.editor_rect.h - 2 * PAD_Y) / ROW_H)
+        if page < 1 do page = 1
+        dy := cui.cui_key_pressed(ui, cui.CUI_KEY_PAGE_UP) ? -ec.Coord(page - 1) : ec.Coord(page - 1)
+        cur = g.buf.cursor.logical_pos
+        ll := ec.text_buffer_logical_line_count(&g.buf)
+        ny := max(min(cur.y + dy, ll - 1), 0)
+        target := ec.Point{cur.x, ny}
+        if shift {
+            ec.text_buffer_selection_update_logical(&g.buf, target)
+        } else {
+            ec.text_buffer_cursor_move_to_logical(&g.buf, target)
+        }
+        g.top_line = max(int(ny) - page / 2, 0)
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_BACKSPACE) {
+        ec.text_buffer_backspace_with_auto_unindent(&g.buf, ctrl ? .Word : .Grapheme)
+        g.layout_dirty = true
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_DELETE) {
+        ec.text_buffer_delete(&g.buf, ctrl ? .Word : .Grapheme, 1)
+        g.layout_dirty = true
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
+        ec.text_buffer_write_canon(&g.buf, transmute([]u8)string("\n"))
+        g.layout_dirty = true
+    }
+    if cui.cui_key_pressed(ui, cui.CUI_KEY_TAB) {
+        if shift {
+            ec.text_buffer_indent_change(&g.buf, -1)
+        } else {
+            ec.text_buffer_indent_change(&g.buf, 1)
+        }
+        g.layout_dirty = true
+    }
+}
+
+rebuild_render_cache :: proc(g: ^GUI) {
+    clear(&g.render_text)
+    off := 0
+    for {
+        chunk := ec.text_buffer_read_forward(&g.buf, off)
+        if len(chunk) == 0 do break
+        append(&g.render_text, ..chunk)
+        off += len(chunk)
+    }
+    clear(&g.line_starts)
+    append(&g.line_starts, 0)
+    for i in 0 ..< len(g.render_text) {
+        if g.render_text[i] == '\n' do append(&g.line_starts, i + 1)
+    }
+    g.layout_dirty = false
+}
+
+next_row_slot :: proc(g: ^GUI, idx: int) -> ^Row_Render {
+    if idx >= len(g.rows) {
+        r := Row_Render{display = make([dynamic]u8), tokens = make([dynamic]Token_Render), sel_start_col = -1, sel_end_col = -1, cursor_col = -1}
+        append(&g.rows, r)
+    }
+    row := &g.rows[idx]
+    clear(&row.display)
+    clear(&row.tokens)
+    row.logical_y = 0
+    row.line_no = 0
+    row.seg_start = 0
+    row.seg_end = 0
+    row.col_start = 0
+    row.sel_start_col = -1
+    row.sel_end_col = -1
+    row.cursor_col = -1
+    row.show_line_no = false
+    return row
+}
+
+fill_row :: proc(g: ^GUI, row: ^Row_Render, line: []u8, line_start_doc: int, y: int, r: int, rows_in_line: int, seg_start, seg_end, col_start: int, line_tokens: []ec.Highlight_Token) {
+    row.logical_y = y
+    row.line_no = y + 1
+    row.seg_start = seg_start
+    row.seg_end = seg_end
+    row.col_start = col_start
+    row.show_line_no = (r == 0)
+
+    s := min(max(seg_start, 0), len(line))
+    e := min(max(seg_end, s), len(line))
+    src := line[s:e]
+    src_len := len(src)
+    col_at := make([]int, src_len + 1, context.temp_allocator)
+    disp_at := make([]int, src_len + 1, context.temp_allocator)
+    tab_size := int(ec.text_buffer_tab_size(&g.buf))
+    if tab_size < 1 do tab_size = 1
+
+    vcol := 0
+    gcol: ec.Coord = ec.Coord(col_start)
+    it := ec.Utf8_Chars{source = src, offset = 0}
+    for {
+        b0 := it.offset
+        rr, ok := ec.utf8_chars_next(&it)
+        if !ok do break
+        b1 := it.offset
+        for k in b0 ..< b1 do col_at[k] = vcol
+        for k in b0 ..< b1 do disp_at[k] = len(row.display)
+        if rr == '\t' {
+            sp := tab_size - int(gcol % ec.Coord(tab_size))
+            if sp < 1 do sp = tab_size
+            for j in 0 ..< sp do append(&row.display, ' ')
+            vcol += sp
+            gcol += ec.Coord(sp)
+        } else {
+            append(&row.display, ..src[b0:b1])
+            w := rune_approx_width(rr)
+            if w < 1 && rr >= 0x20 && !(rr >= 0x0300 && rr <= 0x036F) do w = 1
+            vcol += w
+            gcol += ec.Coord(w)
+        }
+    }
+    col_at[src_len] = vcol
+    disp_at[src_len] = len(row.display)
+
+    for tok in line_tokens {
+        a := max(tok.start, s)
+        b := min(tok.end, e)
+        if a >= b do continue
+        di := disp_at[a - s]
+        de := disp_at[b - s]
+        if de > di {
+            append(&row.tokens, Token_Render{start = di, end = de, kind = tok.kind})
+        }
+    }
+
+    if g.sel_has {
+        seg_doc_start := line_start_doc + s
+        seg_doc_end := line_start_doc + e
+        if g.sel_beg_off < seg_doc_end && g.sel_end_off > seg_doc_start {
+            a := min(max(g.sel_beg_off - seg_doc_start, 0), src_len)
+            b := min(max(g.sel_end_off - seg_doc_start, 0), src_len)
+            if b > a {
+                row.sel_start_col = col_at[a]
+                row.sel_end_col = col_at[b]
+            }
+        }
+    }
+
+    cur_off := g.buf.cursor.offset
+    cur_y := int(g.buf.cursor.logical_pos.y)
+    if cur_y == y {
+        seg_doc_start := line_start_doc + s
+        seg_doc_end := line_start_doc + e
+        if cur_off >= seg_doc_start && cur_off <= seg_doc_end {
+            off := cur_off - seg_doc_start
+            if off < src_len || (off == src_len && r == rows_in_line - 1) {
+                row.cursor_col = col_at[off]
+            }
+        }
+    }
+}
+
+build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool {
+    g.rows_len = 0
+    cursor_seen := false
+    for y := g.top_line; y < logical_lines && g.rows_len < visible_rows; y += 1 {
+        line_start := g.line_starts[y]
+        line_end_raw := (y + 1 < len(g.line_starts)) ? g.line_starts[y + 1] : len(g.render_text)
+        content_end := line_end_raw
+        if content_end > line_start && g.render_text[content_end - 1] == '\n' do content_end -= 1
+        if content_end > line_start && g.render_text[content_end - 1] == '\r' do content_end -= 1
+        line := g.render_text[line_start:content_end]
+
+        line_tokens := make([dynamic]ec.Highlight_Token, context.temp_allocator)
+        in_block := false
+        ec.tokenize_line(g.lang_id, line, &in_block, &line_tokens)
+
+        rows_in_line := 1
+        if wrap_col > 0 && len(line) > 0 {
+            sd := ec.Slice_Doc{data = line}
+            cfg := ec.measurement_config_new(ec.doc_from_slice(&sd))
+            cfg = ec.measurement_with_tab_size(cfg, ec.text_buffer_tab_size(&g.buf))
+            cfg = ec.measurement_with_word_wrap_column(cfg, ec.Coord(wrap_col))
+            endc := ec.measurement_goto_offset(&cfg, len(line))
+            rows_in_line = int(endc.visual_pos.y) + 1
+            if rows_in_line < 1 do rows_in_line = 1
+        }
+
+        for r in 0 ..< rows_in_line {
+            if g.rows_len >= visible_rows do break
+            seg_start := 0
+            seg_end := len(line)
+            col_start := 0
+            if wrap_col > 0 && rows_in_line > 1 {
+                sd1 := ec.Slice_Doc{data = line}
+                cfg1 := ec.measurement_config_new(ec.doc_from_slice(&sd1))
+                cfg1 = ec.measurement_with_tab_size(cfg1, ec.text_buffer_tab_size(&g.buf))
+                cfg1 = ec.measurement_with_word_wrap_column(cfg1, ec.Coord(wrap_col))
+                beg := ec.measurement_goto_visual(&cfg1, ec.Point{0, ec.Coord(r)})
+                sd2 := ec.Slice_Doc{data = line}
+                cfg2 := ec.measurement_config_new(ec.doc_from_slice(&sd2))
+                cfg2 = ec.measurement_with_tab_size(cfg2, ec.text_buffer_tab_size(&g.buf))
+                cfg2 = ec.measurement_with_word_wrap_column(cfg2, ec.Coord(wrap_col))
+                fin := ec.measurement_goto_visual(&cfg2, ec.Point{9223372036854775807, ec.Coord(r)})
+                seg_start = beg.offset
+                seg_end = fin.offset
+                col_start = int(beg.column)
+            }
+            if seg_end < seg_start do seg_end = seg_start
+            row := next_row_slot(g, g.rows_len)
+            fill_row(g, row, line, line_start, y, r, rows_in_line, seg_start, seg_end, col_start, line_tokens[:])
+            g.rows_len += 1
+            if row.cursor_col >= 0 do cursor_seen = true
+        }
+    }
+    return cursor_seen
+}
+
+prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
+    g.viewport = cui.cui_viewport_size(ui)
+    if g.cell_w <= 0 {
+        m := cui.cui_measure_text(ui, cui.CUI_FONT_MONO, FONT_SIZE, "M", 1)
+        g.cell_w = m.width
+        if g.cell_w < 1 do g.cell_w = 8
+        g.cell_h = ROW_H
+    }
+    fh := find_panel_height(g)
+    g.editor_rect = cui.CUI_Rect{0, TOOLBAR_H + fh, g.viewport.x, g.viewport.y - TOOLBAR_H - fh - STATUS_H}
+    if g.editor_rect.h < 40 do g.editor_rect.h = 40
+
+    cols := int((g.editor_rect.w - 2 * PAD_X) / g.cell_w)
+    if cols < 12 do cols = 12
+    if g.editor_cols != cols {
+        g.editor_cols = cols
+        ec.text_buffer_set_width(&g.buf, ec.Coord(cols))
+    }
+    g.margin_cols = int(ec.text_buffer_margin_width(&g.buf))
+    code_cols := cols - g.margin_cols
+    if code_cols < 2 do code_cols = 2
+    wrap_col := g.wrap_enabled ? code_cols : 0
+
+    if g.layout_dirty || len(g.line_starts) == 0 {
+        rebuild_render_cache(g)
+    }
+
+    g.sel_has = ec.text_buffer_has_selection(&g.buf)
+    if g.sel_has {
+        b, e, has := ec.text_buffer_selection_range(&g.buf)
+        if has {
+            g.sel_beg_off = b.offset
+            g.sel_end_off = e.offset
+        } else {
+            g.sel_has = false
+        }
+    }
+
+    visible_rows := int((g.editor_rect.h - 2 * PAD_Y) / ROW_H)
+    if visible_rows < 1 do visible_rows = 1
+    logical_lines := int(ec.text_buffer_logical_line_count(&g.buf))
+    if g.top_line < 0 do g.top_line = 0
+    if g.top_line >= logical_lines do g.top_line = logical_lines - 1
+    if g.top_line < 0 do g.top_line = 0
+
+    cursor_seen := build_rows(g, logical_lines, visible_rows, wrap_col)
+    if !cursor_seen {
+        cur_y := int(g.buf.cursor.logical_pos.y)
+        new_top := g.top_line
+        if cur_y < g.top_line {
+            new_top = cur_y
+        } else {
+            new_top = max(cur_y - visible_rows / 2, 0)
+            if new_top == g.top_line && cur_y > g.top_line do new_top = cur_y
+        }
+        if new_top != g.top_line {
+            g.top_line = new_top
+            _ = build_rows(g, logical_lines, visible_rows, wrap_col)
+        }
+    }
+    update_status(g)
+    update_title(g)
+}
+
+process_cpu_ms :: proc() -> f64 {
+    c, e, k, u: windows.FILETIME
+    if !windows.GetProcessTimes(windows.GetCurrentProcess(), &c, &e, &k, &u) do return 0
+    kt := (u64(k.dwHighDateTime) << 32) | u64(k.dwLowDateTime)
+    ut := (u64(u.dwHighDateTime) << 32) | u64(u.dwLowDateTime)
+    return f64(kt + ut) / 10000.0
+}
+
+process_memory :: proc() -> (working: u64, peak: u64) {
+    pmc := windows.PROCESS_MEMORY_COUNTERS{}
+    pmc.cb = size_of(windows.PROCESS_MEMORY_COUNTERS)
+    if windows.GetProcessMemoryInfo(windows.GetCurrentProcess(), &pmc, pmc.cb) {
+        return u64(pmc.WorkingSetSize), u64(pmc.PeakWorkingSetSize)
+    }
+    return 0, 0
+}
+
+gui_destroy :: proc(g: ^GUI) {
+    for i in 0 ..< len(g.rows) {
+        delete(g.rows[i].display)
+        delete(g.rows[i].tokens)
+    }
+    delete(g.rows)
+    delete(g.render_text)
+    delete(g.line_starts)
+    delete(g.filename)
+    delete(g.pattern)
+    delete(g.replacement)
+    ec.text_buffer_destroy(&g.buf)
+    free(g)
+}
+
+main :: proc() {
+    selftest := false
+    bench := false
+    hidden := false
+    bench_frames := 60
+    file_path := ""
+    args := os.args[1:]
+    i := 0
+    for i < len(args) {
+        a := args[i]
+        if a == "--selftest" {
+            selftest = true
+            hidden = true
+            if i + 1 < len(args) {
+                file_path = args[i + 1]
+                i += 1
+            }
+        } else if a == "--bench" {
+            bench = true
+            hidden = true
+            if i + 1 < len(args) {
+                bench_frames, _ = strconv.parse_int(args[i + 1])
+                i += 1
+            }
+            if i + 1 < len(args) {
+                file_path = args[i + 1]
+                i += 1
+            }
+        } else if a == "--hidden" {
+            hidden = true
+        } else {
+            file_path = a
+        }
+        i += 1
+    }
+
+    g := new(GUI)
+    bb, ok := ec.text_buffer_new(false)
+    if !ok {
+        fmt.eprintln("failed to allocate text buffer")
+        os.exit(1)
+    }
+    g.buf = bb
+    g.wrap_enabled = true
+    g.layout_dirty = true
+    g.editor_cols = -1
+    g.rows = make([dynamic]Row_Render)
+    g.render_text = make([dynamic]u8)
+    g.line_starts = make([dynamic]int)
+    g.filename = make([dynamic]u8)
+    g.pattern = make([dynamic]u8)
+    g.replacement = make([dynamic]u8)
+    g.opts = ec.Search_Options{}
+    ec.text_buffer_set_indent_with_tabs(&g.buf, false)
+    ec.text_buffer_set_word_wrap(&g.buf, false)
+    ec.text_buffer_set_margin_enabled(&g.buf, true)
+    ec.text_buffer_set_tab_size(&g.buf, 4)
+
+    desc := cui.CUI_App_Desc{
+        title = APP_TITLE,
+        width = 1100,
+        height = 720,
+        min_width = 520,
+        min_height = 320,
+        theme = cui.CUI_THEME_DARK,
+        accent = cui.CUI_ACCENT_BLUE,
+        hidden = hidden,
+        continuous = selftest || bench,
+        no_vsync = selftest || bench,
+        renderer = (selftest || bench) ? cui.CUI_RENDERER_SOFTWARE : cui.CUI_RENDERER_AUTO,
+    }
+    app := cui.cui_app_create(&desc)
+    if app == nil {
+        fmt.eprintln("cui_app_create failed")
+        os.exit(1)
+    }
+    g.app = app
+    ui := cui.cui_app_ui(app)
+    cui.cui_set_input_hook(ui, input_hook, rawptr(g))
+
+    if file_path != "" {
+        _ = gui_open_path(g, file_path)
+    }
+
+    frame := 0
+    warm := 0
+    total_frames := 0
+    cpu0: f64 = 0
+    wall0 := time.tick_now()
+
+    for cui.cui_app_frame(app) {
+        free_all(context.temp_allocator)
+        ui = cui.cui_app_ui(app)
+
+        if selftest {
+            switch frame {
+            case 3:
+                cui.cui_input_key(ui, cui.CUI_KEY_HOME, true, cui.CUI_MOD_CTRL)
+            case 4:
+                cui.cui_input_key(ui, cui.CUI_KEY_HOME, false, 0)
+            case 6:
+                cui.cui_input_text(ui, "XYZ")
+            case 9:
+                cui.cui_input_key(ui, cui.CUI_KEY_Z, true, cui.CUI_MOD_CTRL)
+            case 10:
+                cui.cui_input_key(ui, cui.CUI_KEY_Z, false, 0)
+            case 12:
+                cui.cui_input_key(ui, cui.CUI_KEY_Y, true, cui.CUI_MOD_CTRL)
+            case 13:
+                cui.cui_input_key(ui, cui.CUI_KEY_Y, false, 0)
+            case 16:
+                cui.cui_input_key(ui, cui.CUI_KEY_H, true, cui.CUI_MOD_CTRL)
+            case 17:
+                cui.cui_input_key(ui, cui.CUI_KEY_H, false, 0)
+            case 19:
+                cui.cui_input_text(ui, "alpha")
+            case 21:
+                cui.cui_input_key(ui, cui.CUI_KEY_TAB, true, 0)
+            case 22:
+                cui.cui_input_key(ui, cui.CUI_KEY_TAB, false, 0)
+            case 24:
+                cui.cui_input_text(ui, "OMEGA")
+            case 26:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, cui.CUI_MOD_CTRL)
+            case 27:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 30:
+                cui.cui_input_key(ui, cui.CUI_KEY_S, true, cui.CUI_MOD_CTRL)
+            case 31:
+                cui.cui_input_key(ui, cui.CUI_KEY_S, false, 0)
+            case 40:
+                cui.cui_app_quit(app)
+            }
+        }
+
+        handle_gui(g, ui)
+        prepare_rows(g, ui)
+
+        vp := g.viewport
+        opts := cui.CUI_Canvas_Opts{}
+        _ = cui.cui_canvas_ex(ui, "edit_ui", cui.CUI_Size{kind = .FIXED, value = vp.x}, cui.CUI_Size{kind = .FIXED, value = vp.y}, paint_ui, &g, size_of(rawptr), &opts)
+
+        if bench {
+            warm += 1
+            if warm == 4 {
+                cpu0 = process_cpu_ms()
+                wall0 = time.tick_now()
+            } else if warm > 4 {
+                total_frames += 1
+                if total_frames >= bench_frames {
+                    cpu1 := process_cpu_ms()
+                    wall_ms := time.duration_milliseconds(time.tick_diff(wall0, time.tick_now()))
+                    ws, peak := process_memory()
+                    fmt.printfln("bench frames=%d cpu_ms_per_frame=%.4f wall_ms_per_frame=%.4f working_set_mb=%.2f peak_working_set_mb=%.2f", total_frames, (cpu1 - cpu0) / f64(total_frames), wall_ms / f64(total_frames), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0))
+                    cui.cui_app_quit(app)
+                }
+            }
+        }
+        frame += 1
+        if selftest && frame > 40 {
+            cui.cui_app_quit(app)
+        }
+        if bench && frame > bench_frames + 20 {
+            cui.cui_app_quit(app)
+        }
+    }
+    if selftest {
+        ws, peak := process_memory()
+        text_len := ec.text_buffer_length(&g.buf)
+        fmt.printfln("selftest frames=%d text_len=%d dirty=%v working_set_mb=%.2f peak_working_set_mb=%.2f status=%.*s",
+            frame, text_len, ec.text_buffer_is_dirty(&g.buf), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0), g.status_len, raw_data(g.status_buf[:]))
+    }
+    cui.cui_app_destroy(app)
+    gui_destroy(g)
+}
