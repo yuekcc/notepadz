@@ -1386,6 +1386,7 @@ main :: proc() {
 
         handle_gui(g, ui)
         prepare_rows(g, ui)
+        ime_update(g, ui)
 
         vp := g.viewport
         opts := cui.CUI_Canvas_Opts{}
@@ -1421,6 +1422,7 @@ main :: proc() {
         fmt.printfln("selftest frames=%d text_len=%d dirty=%v working_set_mb=%.2f peak_working_set_mb=%.2f status=%.*s",
             frame, text_len, ec.text_buffer_is_dirty(&g.buf), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0), g.status_len, raw_data(g.status_buf[:]))
     }
+    ime_shutdown()
     cui.cui_app_destroy(app)
     gui_destroy(g)
 }

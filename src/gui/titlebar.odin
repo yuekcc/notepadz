@@ -105,6 +105,14 @@ titlebar_wndproc :: proc "system" (hwnd: windows.HWND, msg: windows.UINT, wp: wi
         return 0
     } else if msg == windows.WM_NCACTIVATE {
         return 1
+    } else if msg == windows.WM_IME_STARTCOMPOSITION {
+        res := windows.CallWindowProcW(title_old_proc, hwnd, msg, wp, lp)
+        ime_place()
+        return res
+    } else if msg == windows.WM_KILLFOCUS {
+        res := windows.CallWindowProcW(title_old_proc, hwnd, msg, wp, lp)
+        ime_focus_lost()
+        return res
     }
     return windows.CallWindowProcW(title_old_proc, hwnd, msg, wp, lp)
 }

@@ -117,6 +117,8 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 
 标题栏为自绘（`src/gui/titlebar.odin` 与 `src/gui/render.odin`）：去掉系统标题栏，保留原生拖动、双击最大化/还原、边缘缩放和 DWM 圆角阴影；绘制标题文字与最小化/最大化/关闭按钮，按钮悬停有高亮（关闭按钮为红色），标题栏区域通过 `WM_NCHITTEST` 返回 `HTCAPTION` 交给系统处理拖动。最大化时按工作区和边框尺寸修正客户区，不遮挡任务栏。自绘标题栏窗口拦截 `WM_NCPAINT`、`WM_NCACTIVATE` 以及未文档化的 `WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`，避免打开原生文件对话框使窗口进入禁用状态时，系统把默认标题栏画回客户区。
 
+输入法定位（`src/gui/ime.odin`）：自绘编辑区与查找/替换框每帧按光标位置调用 IMM32（组合窗口 `CFS_POINT`、候选窗 `CFS_CANDIDATEPOS` 与 `CFS_EXCLUDE`，并设置隐藏系统插入符），在 `WM_IME_STARTCOMPOSITION` 时重新应用，使中文输入法的候选窗跟随光标而不是停在客户区左上角。
+
 截图：`CUI_SCREENSHOT=build/gui_screenshot.png CUI_SCREENSHOT_FRAMES=15 ./build/edit-gui.exe testdata/fixtures/sample.rs`，得到 `build/gui_screenshot.png`（1375×900，138 KB）。
 
 自测（隐藏窗口、软件渲染，通过 CUI 输入 API 注入按键/文本）：打开文件 → Ctrl+Home → 输入 `XYZ` → Ctrl+Z 撤销 → Ctrl+Y 重做 → Ctrl+H 打开替换栏 → 输入 `alpha` → Tab 切到替换框 → 输入 `OMEGA` → Ctrl+Enter 全部替换 → Ctrl+S 保存。
