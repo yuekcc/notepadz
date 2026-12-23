@@ -5,22 +5,28 @@ root=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
 
 odin_bin=${ODIN:-odin}
+clang=${CLANG:-/d/app/mingw64/bin/clang}
+ld_path=$(dirname "$clang")/ld.exe
 out=${OUT:-build/edit-gui.exe}
 
 mkdir -p "$(dirname "$out")"
 
-if [[ ! -f build/cui_msvc/cui.lib ]]; then
-    if ! command -v cmd.exe >/dev/null 2>&1; then
-        echo "missing build/cui_msvc/cui.lib; build CUI with build/build_cui_msvc.bat first" >&2
-        exit 1
-    fi
-    cmd.exe //c "build\\build_cui_msvc.bat"
+if [[ ! -f build/cui_clang/libcui.a ]]; then
+    build/build_cui_clang.sh
 fi
 
+"$clang" -c src/win_shim.S -o build/win_shim.o
+
 "$odin_bin" build src/gui \
-    -out:"$out" \
+    -build-mode:obj \
+    -out:build/gui.obj \
     -o:speed \
-    -subsystem:windows \
-    -extra-linker-flags:"user32.lib gdi32.lib opengl32.lib shell32.lib imm32.lib dwmapi.lib comdlg32.lib ole32.lib advapi32.lib psapi.lib"
+    -subsystem:windows
+
+"$clang" -municode -mwindows \
+    build/gui.obj build/cui_clang/libcui.a build/win_shim.o \
+    --ld-path="$ld_path" \
+    -o "$out" \
+    -luser32 -lgdi32 -lopengl32 -lshell32 -limm32 -ldwmapi -lcomdlg32 -lole32 -ladvapi32 -lpsapi -lbcrypt
 
 echo "built $out"

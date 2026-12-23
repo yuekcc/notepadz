@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+clang=${CLANG:-/d/app/mingw64/bin/clang}
+ar=${AR:-$(dirname "$clang")/llvm-ar}
+cui_dir=third_party/cui
+obj_dir=build/cui_clang
+out=$obj_dir/libcui.a
+jobs=${JOBS:-8}
+
+sources=(
+    src/cui_actions.c
+    src/cui_ai.c
+    src/cui_canvas.c
+    src/cui_charts.c
+    src/cui_chrome.c
+    src/cui_code.c
+    src/cui_controls.c
+    src/cui_core.c
+    src/cui_creative.c
+    src/cui_curves.c
+    src/cui_data.c
+    src/cui_devpanels.c
+    src/cui_devtools.c
+    src/cui_devviews.c
+    src/cui_dials.c
+    src/cui_diff.c
+    src/cui_disclosure.c
+    src/cui_dock.c
+    src/cui_draw.c
+    src/cui_editor.c
+    src/cui_emoji.c
+    src/cui_extras.c
+    src/cui_files.c
+    src/cui_flame.c
+    src/cui_font_data.c
+    src/cui_graph.c
+    src/cui_grid.c
+    src/cui_hex.c
+    src/cui_image.c
+    src/cui_inflate.c
+    src/cui_instrument.c
+    src/cui_layout.c
+    src/cui_loading.c
+    src/cui_markdown.c
+    src/cui_media.c
+    src/cui_month.c
+    src/cui_motion.c
+    src/cui_nodes.c
+    src/cui_overlay.c
+    src/cui_photo.c
+    src/cui_pickers.c
+    src/cui_planning.c
+    src/cui_regex.c
+    src/cui_social.c
+    src/cui_strings.c
+    src/cui_terminal.c
+    src/cui_text.c
+    src/cui_textedit.c
+    src/cui_theme.c
+    src/cui_timeline.c
+    src/cui_tools.c
+    src/cui_tour.c
+    src/cui_treetable.c
+    src/cui_viz.c
+    src/cui_voice.c
+    src/cui_widgets.c
+    src/platform/cui_app.c
+    src/platform/cui_app_win32.c
+    src/platform/cui_dialogs.c
+    src/render/cui_render_gl.c
+    src/render/cui_render_sw.c
+)
+
+mkdir -p "$obj_dir"
+rm -f "$obj_dir"/*.o "$out"
+
+objs=()
+pids=()
+for src in "${sources[@]}"; do
+    obj="$obj_dir/${src//\//_}.o"
+    objs+=("$obj")
+    "$clang" -O2 -std=gnu99 -ffunction-sections -fdata-sections \
+        -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+        -I "$cui_dir/include" \
+        -c "$cui_dir/$src" -o "$obj" &
+    pids+=($!)
+    if (( ${#pids[@]} >= jobs )); then
+        wait "${pids[0]}"
+        pids=("${pids[@]:1}")
+    fi
+done
+for pid in "${pids[@]}"; do
+    wait "$pid"
+done
+
+"$ar" rcs "$out" "${objs[@]}"
+
+echo "built $out"

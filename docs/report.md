@@ -1,6 +1,6 @@
 # Edit → Odin / CUI 迁移报告
 
-目标：把微软 Edit（Rust，`Z:/playground/edit`）的编辑核心迁到 Odin，并用 CUI 1.5（C99，`Z:/playground/CUI-1.5.0`）写 GUI。核心库不依赖界面；GUI 用 CUI 应用层和绘制原语。
+目标：把微软 Edit（Rust，`Z:/playground/edit`）的编辑核心迁到 Odin，并用 CUI 1.5（C99，`third_party/cui`）写 GUI。核心库不依赖界面；GUI 用 CUI 应用层和绘制原语。
 
 ## 目录
 
@@ -8,10 +8,8 @@
 - `src/driver/`：Odin 行式脚本驱动，与 Rust 参照驱动同协议。
 - `ref_driver/`：Rust 参照驱动、LSH 基准工具（依赖原始 Edit crate）。
 - `src/bench/`：轨迹回放与缓冲区原型基准。
-- `src/proto_lookup/`、`src/proto_unicode/`、`src/proto_highlight/`：原型实验。
 - `src/cui/`：手写 CUI C ABI 绑定子集与编译期布局断言。
 - `src/gui/`：CUI GUI（自绘编辑区 + 核心库模型）。
-- `src/proto_abi/`、`src/proto_window/`：ABI 布局导出、最小窗口。
 - `tools/unicode-gen/`：原 unicode-gen 增加 `--lang=odin` 输出。
 - `docs/`：迁移报告。实测输出可重定向到 `build/` 下的临时文件。
 - `testdata/`：UCD 原始数据、UAX #29 官方测试、轨迹二进制、基准文件。
@@ -101,9 +99,7 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 
 `src/cui/cui.odin` 手写绑定实际用到的子集（应用、输入、绘制、canvas、文件对话框、剪贴板、事件钩子、技能测量等）。C 侧与 Odin 侧各 74 行 `sizeof/offsetof` 全部相同。`src/cui/layout_asserts.odin` 中的 `#assert` 在编译期检查同样布局。
 
-最小窗口：`src/proto_window/main.odin` 创建 640×360 的 CUI 窗口，canvas 绘制文字/色块，运行 20 帧后退出并保存截图 `build/min_window.png`（91 KB）。
-
-链接注意：Odin 在 Windows 上用 MSVC 链接器，CUI 静态库需要用 MSVC（本次用 BuildTools cl，`/MT`）编译；MinGW GCC/Clang 产出的静态库与 Odin 链接时出现 COMDAT/section size 不兼容。构建批处理在 `build/build_cui_msvc.bat`。代价：CUI 需按 MSVC/静态 CRT 重编译，C 结构体变形时要更新断言。
+链接注意：C 侧用 `/d/app/mingw64/bin/clang`（MinGW，UCRT）编译 `build/cui_clang/libcui.a`，Odin 用 `-build-mode:obj` 只生成目标文件，最终由同一个 clang 以 `-municode -mwindows` 链接；`src/win_shim.S` 提供 Odin 目标文件需要的 `__chkstk` 和 `_fltused`。CUI 构建脚本在 `build/build_cui_clang.sh`。代价：C 结构体变形时要更新断言。
 
 ## 3. GUI 验收
 
@@ -113,7 +109,7 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 ./build.sh
 ```
 
-脚本会先通过 `build/build_cui_msvc.bat` 构建缺失的 `build/cui_msvc/cui.lib`，再用 `odin build src/gui` 生成 `build/edit-gui.exe`（`-subsystem:windows`，运行时不显示控制台窗口）。
+脚本会先通过 `build/build_cui_clang.sh` 构建缺失的 `build/cui_clang/libcui.a`，再用 `odin build -build-mode:obj` 生成目标文件并由 clang 链接为 `build/edit-gui.exe`（`-subsystem:windows`，运行时不显示控制台窗口）。
 
 标题栏为自绘（`src/gui/titlebar.odin` 与 `src/gui/render.odin`）：去掉系统标题栏，保留原生拖动、双击最大化/还原、边缘缩放和 DWM 圆角阴影；绘制标题文字与最小化/最大化/关闭按钮，按钮悬停有高亮（关闭按钮为红色），标题栏区域通过 `WM_NCHITTEST` 返回 `HTCAPTION` 交给系统处理拖动。最大化时按工作区和边框尺寸修正客户区，不遮挡任务栏。自绘标题栏窗口拦截 `WM_NCPAINT`、`WM_NCACTIVATE` 以及未文档化的 `WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`，避免打开原生文件对话框使窗口进入禁用状态时，系统把默认标题栏画回客户区。
 
@@ -145,7 +141,6 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 - 高亮为简化行级实现，精确度低于 LSH。
 - GUI 绘制对宽字符/组合字符的列宽按码点近似；折行和光标定位由核心的 grapheme 测量负责。
 - Odin TextBuffer 回放比 Rust bench 慢约 1.6 倍；gap buffer 本身比 Rust 快。
-- `src/proto_window` 的 249 ms/帧包含启动阶段；正式帧数据以 `--bench` 300 帧结果为准。
 
 ## 6. 复现命令
 
@@ -154,8 +149,6 @@ cd Z:/projects/edit-cui
 odin test src/edit_core
 odin build src/driver -out:build/odin_driver.exe -o:speed
 odin build src/bench -out:build/trace_bench.exe -o:speed && ./build/trace_bench.exe
-odin build src/proto_abi -out:build/proto_abi.exe -extra-linker-flags:"user32.lib gdi32.lib opengl32.lib shell32.lib imm32.lib dwmapi.lib comdlg32.lib ole32.lib advapi32.lib psapi.lib"
-./build/proto_abi.exe > build/odin_abi_layout.txt
 ./build.sh
 ./build/edit-gui.exe --bench 300 testdata/large_3mb.rs
 ./build/edit-gui.exe --selftest <file>

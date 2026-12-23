@@ -1,6 +1,6 @@
 package cui
 
-foreign import cui_lib "../../build/cui_msvc/cui.lib"
+foreign import cui_lib "../../build/cui_clang/libcui.a"
 
 CUI_App :: struct {}
 CUI_Ctx :: struct {}
