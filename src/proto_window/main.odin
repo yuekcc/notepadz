@@ -49,8 +49,8 @@ main :: proc() {
             W, H :: 1920, 1080
             px := make([]u8, W * H * 4)
             if cui.cui_app_screenshot(app, raw_data(px), W, H) {
-                ok := cui.cui_write_png("reports/min_window.png", raw_data(px), W, H, W * 4)
-                fmt.printfln("screenshot saved=%v reports/min_window.png", ok)
+                ok := cui.cui_write_png("build/min_window.png", raw_data(px), W, H, W * 4)
+                fmt.printfln("screenshot saved=%v build/min_window.png", ok)
             } else {
                 fmt.println("screenshot failed")
             }

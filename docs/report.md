@@ -13,15 +13,14 @@
 - `src/gui/`：CUI GUI（自绘编辑区 + 核心库模型）。
 - `src/proto_abi/`、`src/proto_window/`：ABI 布局导出、最小窗口。
 - `tools/unicode-gen/`：原 unicode-gen 增加 `--lang=odin` 输出。
-- `scripts/`：差分测试与验证脚本。
-- `reports/`：全部实测输出与截图。
+- `docs/`：迁移报告。实测输出可重定向到 `build/` 下的临时文件。
 - `testdata/`：UCD 原始数据、UAX #29 官方测试、轨迹二进制、基准文件。
 
-## 1. 参照系与差分
+## 1. 参照系
 
-Rust 原版测试：`reports/rust_tests.txt`，93 passed。
+Rust 原版测试：93 passed。
 
-Odin 核心测试：`reports/odin_tests.txt`，52 passed。移植项：
+Odin 核心测试：52 passed。移植项：
 
 | 模块 | 数量 | 说明 |
 |---|---:|---|
@@ -32,11 +31,9 @@ Odin 核心测试：`reports/odin_tests.txt`，52 passed。移植项：
 | unicode | 1 | `graphemes_may_join` |
 | UAX #29 | 1 | 官方 `GraphemeBreakTest-16.0.0.txt`，1093/1093 行通过 |
 
-差分测试：`./scripts/run_diff.sh`，结果见 `reports/diff_report.txt`。4 组脚本（basic/search/unicode/fileio）状态输出逐字节一致；fileio 的 11 个输出文件逐字节一致（含 UTF-8 BOM、UTF-16LE/BE、UTF-32LE/BE、GB18030、CRLF、换行归一化、撤销/重做）。
-
 ## 2. 原型实验与选择
 
-数据文件均在 `reports/`。
+实测数据如下。
 
 ### 2.1 缓冲区
 
@@ -49,15 +46,15 @@ Odin 核心测试：`reports/odin_tests.txt`，52 passed。移植项：
 | piece table（treap） | 22–24 ms | 活跃节点+文本 765,179 B | 可接受但比 gap 慢一个数量级 |
 | 完整 TextBuffer 回放（Odin） | 40.8–41.8 ms | 同上 gap buffer | 与 Rust 对照用 |
 
-Rust `cargo bench -- buffer`：最新一次 `reports/cargo_bench_buffer.txt` 为 GapBuffer 1.7747 ms、TextBuffer 25.067 ms、write_file 51.277 µs（1.18 GiB/s）；前一次为 1.3582 ms、20.427 ms、43.043 µs（1.41 GiB/s）。Odin gap buffer 比 Rust 更快；Odin TextBuffer 约为 Rust 的 0.6 倍速度（主要差在每次光标移动/测量的实现细节）。
+Rust `cargo bench -- buffer`：最新一次实测为 GapBuffer 1.7747 ms、TextBuffer 25.067 ms、write_file 51.277 µs（1.18 GiB/s）；前一次为 1.3582 ms、20.427 ms、43.043 µs（1.41 GiB/s）。Odin gap buffer 比 Rust 更快；Odin TextBuffer 约为 Rust 的 0.6 倍速度（主要差在每次光标移动/测量的实现细节）。
 
 选择 gap buffer。代价是 4 GiB 虚拟地址预留，Windows 64 位正常；已用 `VirtualAlloc/VirtualFree` 管理，小缓冲上限 128 KiB，大缓冲提交块 64 KiB。
 
-轨迹断言输出：`reports/trace_bench.txt`。
+轨迹断言输出由 `trace_bench` 程序打印。
 
 ### 2.2 行与字符查找：标量 vs SIMD
 
-`reports/proto_lookup.txt`，对 65 KB 轨迹内容重复扫描：
+对 65 KB 轨迹内容重复扫描：
 
 - 换行扫描：标量 81.995 ms（2,276 MiB/s），SSE2 `#simd`/`core:simd/x86` 12.715 ms（14,675 MiB/s），6.45×。
 - 逐行步进 200 遍：标量 14.276 ms，SSE2 3.058 ms，4.67×。
@@ -73,7 +70,7 @@ Rust `cargo bench -- buffer`：最新一次 `reports/cargo_bench_buffer.txt` 为
 unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.xml > src/edit_core/tables.odin
 ```
 
-表大小 17,688 字节（STAGE0 544×u16、STAGE1 2355×u16、STAGE2 4079×u16、STAGE3 1752×u16、grapheme/line-break join 规则）。`reports/proto_unicode.txt`：查询 5.88 ns/次，文本吞吐 251 MiB/s。官方 UAX #29 一致性：1093/1093 行通过。另用属性表上的完整 UAX #29 规则实现了 `grapheme_break_before`，避免生成表的近似规则在 GB9c/GB11 上漏判。
+表大小 17,688 字节（STAGE0 544×u16、STAGE1 2355×u16、STAGE2 4079×u16、STAGE3 1752×u16、grapheme/line-break join 规则）。实测：查询 5.88 ns/次，文本吞吐 251 MiB/s。官方 UAX #29 一致性：1093/1093 行通过。另用属性表上的完整 UAX #29 规则实现了 `grapheme_break_before`，避免生成表的近似规则在 GB9c/GB11 上漏判。
 
 保留生成的查找表，不在运行时读取 UCD。代价：增加一个生成工具和约 17 KB 表；表布局与 Rust 原版逐项相同。
 
@@ -86,11 +83,11 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 | `cui_code_editor`（C 基准） | 5.94 | 21.1 MB（固定 8 MB 缓冲） | 有撤销/重做；无折行；查找只支持字面量；无替换/正则；内置 9 种语言高亮；容量固定 |
 | 自绘 canvas + Odin 核心模型 | 0.52 | 28.1 MB | 折行、撤销/重做、查找替换（大小写/全词/正则）、27 种语言行级高亮、UTF-8/UTF-16/UTF-32/GB18030 读写、原生文件对话框 |
 
-选择自绘 canvas + 核心模型。代价：自己实现绘制、命中测试、输入处理和滚动；多约 7 MB 工作集（核心保存完整文档并带渲染缓存）。数据见 `reports/gui_bench.txt`、`reports/cui_code_editor_bench.txt`。
+选择自绘 canvas + 核心模型。代价：自己实现绘制、命中测试、输入处理和滚动；多约 7 MB 工作集（核心保存完整文档并带渲染缓存）。数据见上述基准运行输出。
 
 ### 2.5 语法高亮
 
-27 个语料，`reports/lsh_bench.txt`、`reports/cui_hl_bench.txt`、`reports/odin_hl_bench.txt`：
+27 个语料实测：
 
 | 方案 | 覆盖 | 每 80 行成本 |
 |---|---:|---:|
@@ -102,9 +99,9 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 
 ### 2.6 C ABI 绑定与最小窗口
 
-`src/cui/cui.odin` 手写绑定实际用到的子集（应用、输入、绘制、canvas、文件对话框、剪贴板、事件钩子、技能测量等）。C 侧输出见 `reports/c_abi_layout2.txt`，Odin 输出见 `reports/odin_abi_layout.txt`，74 行 `sizeof/offsetof` 全部相同（`reports/abi_match.txt`）。`src/cui/layout_asserts.odin` 中的 `#assert` 在编译期检查同样布局。
+`src/cui/cui.odin` 手写绑定实际用到的子集（应用、输入、绘制、canvas、文件对话框、剪贴板、事件钩子、技能测量等）。C 侧与 Odin 侧各 74 行 `sizeof/offsetof` 全部相同。`src/cui/layout_asserts.odin` 中的 `#assert` 在编译期检查同样布局。
 
-最小窗口：`src/proto_window/main.odin` 创建 640×360 的 CUI 窗口，canvas 绘制文字/色块，运行 20 帧后退出并保存截图 `reports/min_window.png`（91 KB）。
+最小窗口：`src/proto_window/main.odin` 创建 640×360 的 CUI 窗口，canvas 绘制文字/色块，运行 20 帧后退出并保存截图 `build/min_window.png`（91 KB）。
 
 链接注意：Odin 在 Windows 上用 MSVC 链接器，CUI 静态库需要用 MSVC（本次用 BuildTools cl，`/MT`）编译；MinGW GCC/Clang 产出的静态库与 Odin 链接时出现 COMDAT/section size 不兼容。构建批处理在 `build/build_cui_msvc.bat`。代价：CUI 需按 MSVC/静态 CRT 重编译，C 结构体变形时要更新断言。
 
@@ -120,11 +117,11 @@ unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.x
 
 标题栏为自绘（`src/gui/titlebar.odin` 与 `src/gui/render.odin`）：去掉系统标题栏，保留原生拖动、双击最大化/还原、边缘缩放和 DWM 圆角阴影；绘制标题文字与最小化/最大化/关闭按钮，按钮悬停有高亮（关闭按钮为红色），标题栏区域通过 `WM_NCHITTEST` 返回 `HTCAPTION` 交给系统处理拖动。最大化时按工作区和边框尺寸修正客户区，不遮挡任务栏。
 
-截图：`CUI_SCREENSHOT=reports/gui_screenshot.png CUI_SCREENSHOT_FRAMES=15 ./build/edit-gui.exe testdata/fixtures/sample.rs`，得到 `reports/gui_screenshot.png`（1375×900，138 KB）。
+截图：`CUI_SCREENSHOT=build/gui_screenshot.png CUI_SCREENSHOT_FRAMES=15 ./build/edit-gui.exe testdata/fixtures/sample.rs`，得到 `build/gui_screenshot.png`（1375×900，138 KB）。
 
 自测（隐藏窗口、软件渲染，通过 CUI 输入 API 注入按键/文本）：打开文件 → Ctrl+Home → 输入 `XYZ` → Ctrl+Z 撤销 → Ctrl+Y 重做 → Ctrl+H 打开替换栏 → 输入 `alpha` → Tab 切到替换框 → 输入 `OMEGA` → Ctrl+Enter 全部替换 → Ctrl+S 保存。
 
-输入 `alpha\nbeta\n` 后的实际字节为 `58595a4f4d4547410a626574610a`（`XYZOMEGA\nbeta\n`）；CRLF 输入得到 `58595a4f4d4547410d0a626574610d0a`（换行保持 CRLF）。状态栏分别显示 `Ln 1, Col 9 | UTF-8 | LF | wrap on | saved` 和 `... CRLF ...`。见 `reports/gui_selftest.txt`、`reports/gui_selftest_crlf.txt`。
+输入 `alpha\nbeta\n` 后的实际字节为 `58595a4f4d4547410a626574610a`（`XYZOMEGA\nbeta\n`）；CRLF 输入得到 `58595a4f4d4547410d0a626574610d0a`（换行保持 CRLF）。状态栏分别显示 `Ln 1, Col 9 | UTF-8 | LF | wrap on | saved` 和 `... CRLF ...`。
 
 GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 撤销、Ctrl+Y/Ctrl+Shift+Z 重做、Ctrl+F 查找、Ctrl+H 替换、Ctrl+A 全选、Ctrl+C/X/V 剪贴板、Ctrl+W 折行开关、Ctrl+T 覆盖模式、Ctrl+Q 退出；方向/Home/End/PageUp/PageDown、Shift 扩展选区、Tab/Shift+Tab 缩进；查找栏支持 Aa/W/.* 切换。
 
@@ -155,9 +152,8 @@ cd Z:/projects/edit-cui
 odin test src/edit_core
 odin build src/driver -out:build/odin_driver.exe -o:speed
 odin build src/bench -out:build/trace_bench.exe -o:speed && ./build/trace_bench.exe
-./scripts/run_diff.sh
 odin build src/proto_abi -out:build/proto_abi.exe -extra-linker-flags:"user32.lib gdi32.lib opengl32.lib shell32.lib imm32.lib dwmapi.lib comdlg32.lib ole32.lib advapi32.lib psapi.lib"
-./build/proto_abi.exe > reports/odin_abi_layout.txt
+./build/proto_abi.exe > build/odin_abi_layout.txt
 ./build.sh
 ./build/edit-gui.exe --bench 300 testdata/large_3mb.rs
 ./build/edit-gui.exe --selftest <file>

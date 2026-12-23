@@ -1,6 +1,0 @@
-trace: start=0 end=65218 patches=40173 ops=51509 ops_end_ok=true
-gap_buffer vm: ok=true first=1.040 ms commit=196608 bytes reserve=4294967296
-gap_buffer vm: last=0.912 ms
-array growable: ok=true time=1647.197 ms cap=133324 bytes
-piece_table treap: ok=true time=24.035 ms live_mem=765179 bytes
-text_buffer replay: ok=true time=41.815 ms

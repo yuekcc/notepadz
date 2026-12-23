@@ -1,1 +1,0 @@
-selftest frames=41 text_len=14 dirty=false working_set_mb=18.18 peak_working_set_mb=18.28 status=Ln 1, Col 9 | UTF-8 | LF | wrap on | saved

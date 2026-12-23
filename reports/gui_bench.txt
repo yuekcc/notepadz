@@ -1,1 +1,0 @@
-bench frames=300 cpu_ms_per_frame=0.5208 wall_ms_per_frame=8.8328 working_set_mb=28.08 peak_working_set_mb=28.18
