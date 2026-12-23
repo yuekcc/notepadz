@@ -14,11 +14,11 @@ FIND_PAD_X :: f32(12)
 FIND_GAP :: f32(6)
 FIND_FONT_SIZE :: f32(13)
 PAD_X :: f32(8)
-FONT_SIZE :: f32(13)
+FONT_SIZE :: f32(15)
 STATUS_FONT_SIZE :: f32(13)
 MENU_FONT_SIZE :: f32(13)
 MENU_ITEM_H :: f32(28)
-ROW_H :: f32(20)
+ROW_H :: f32(24)
 PICKER_ROW_H :: f32(24)
 PICKER_MENU_ROW_H :: f32(26)
 PICKER_INDENT_ROW_H :: f32(28)
@@ -789,7 +789,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
             digits := int_bytes(num[:], 0, row.line_no)
             nx := gutter_right - f32(digits) * g.cell_w
             line_color := is_active ? col.line_no_active : col.line_no
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, nx, ry + 3, line_color, num[:digits])
+            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, nx, ry + 2, line_color, num[:digits])
         }
         if row.sel_end_col > row.sel_start_col {
             sx1 := code_left + f32(row.sel_start_col) * g.cell_w
@@ -802,19 +802,19 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         for tok in row.tokens {
             if tok.start > pos {
                 seg := disp[pos:tok.start]
-                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 3, col.syntax[ec.Highlight_Kind.Text], seg)
+                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[ec.Highlight_Kind.Text], seg)
                 x += bytes_width(ui, cui.CUI_FONT_MONO, FONT_SIZE, seg)
             }
             if tok.end > tok.start {
                 seg := disp[tok.start:tok.end]
-                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 3, col.syntax[tok.kind], seg)
+                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[tok.kind], seg)
                 x += bytes_width(ui, cui.CUI_FONT_MONO, FONT_SIZE, seg)
             }
             pos = tok.end
         }
         if pos < len(disp) {
             seg := disp[pos:]
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 3, col.syntax[ec.Highlight_Kind.Text], seg)
+            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[ec.Highlight_Kind.Text], seg)
         }
         if row.cursor_col >= 0 {
             cx := code_left + f32(row.cursor_col) * g.cell_w
