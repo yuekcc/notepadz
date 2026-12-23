@@ -10,7 +10,7 @@
 - `src/bench/`：轨迹回放与缓冲区原型基准。
 - `src/cui/`：手写 CUI C ABI 绑定子集与编译期布局断言。
 - `src/gui/`：CUI GUI（自绘编辑区 + 核心库模型）。
-- `tools/unicode-gen/`：原 unicode-gen 增加 `--lang=odin` 输出。
+- `tools/unicode-gen/`：Unicode 表生成工具（Odin 实现，支持 `--lang=c|rust|odin`）。
 - `docs/`：迁移报告。实测输出可重定向到 `build/` 下的临时文件。
 - `testdata/`：UCD 原始数据、UAX #29 官方测试、轨迹二进制、基准文件。
 
@@ -62,10 +62,11 @@ Rust `cargo bench -- buffer`：最新一次实测为 GapBuffer 1.7747 ms、TextB
 
 ### 2.3 Unicode 表
 
-从 UCD 16.0.0 原始分组 XML（`testdata/ucd.nounihan.grouped.xml`）生成。工具是 `tools/unicode-gen`（原工具增加 `--lang=odin`），命令：
+从 UCD 16.0.0 原始分组 XML（`testdata/ucd.nounihan.grouped.xml`）生成。工具是 `tools/unicode-gen`（Odin 实现），命令：
 
 ```
-unicode-gen --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.xml > src/edit_core/tables.odin
+odin build tools/unicode-gen -out:build/unicode-gen.exe -o:speed
+build/unicode-gen.exe --lang=odin --extended --line-breaks testdata/ucd.nounihan.grouped.xml > src/edit_core/tables.odin
 ```
 
 表大小 17,688 字节（STAGE0 544×u16、STAGE1 2355×u16、STAGE2 4079×u16、STAGE3 1752×u16、grapheme/line-break join 规则）。实测：查询 5.88 ns/次，文本吞吐 251 MiB/s。官方 UAX #29 一致性：1093/1093 行通过。另用属性表上的完整 UAX #29 规则实现了 `grapheme_break_before`，避免生成表的近似规则在 GB9c/GB11 上漏判。

@@ -1,7 +1,6 @@
 build/*
 !build/*.sh
 ref_driver/target/
-tools/unicode-gen/target/
 testdata/out_*.txt
 *.exe
 *.obj
