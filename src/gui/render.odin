@@ -625,26 +625,33 @@ draw_find_field :: proc "contextless" (ui: ^cui.CUI_Ctx, r: cui.CUI_Rect, col: P
 title_v2 :: proc "contextless" (x, y: f32) -> cui.CUI_Vec2 { return cui.CUI_Vec2{x, y} }
 
 draw_title_icon :: proc "contextless" (ui: ^cui.CUI_Ctx, which: int, cx, cy: f32, color: cui.CUI_Color, maximized: bool) {
+    scale := cui.cui_dpi_scale(ui)
+    if scale <= 0 do scale = 1
+    px := f32(i32(cx * scale + 0.5)) / scale
+    py := f32(i32(cy * scale + 0.5)) / scale
+    stroke :: f32(0.8)
+    r :: f32(4.4)
     switch which {
     case 0:
-        cui.cui_draw_line(ui, title_v2(cx - 5, cy), title_v2(cx + 5, cy), 1.2, color)
+        y := py + 0.5 / scale
+        cui.cui_draw_line(ui, title_v2(px - 4.8, y), title_v2(px + 4.8, y), stroke, color)
     case 1:
         if maximized {
-            cui.cui_draw_line(ui, title_v2(cx - 1, cy - 5), title_v2(cx + 5, cy - 5), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx + 5, cy - 5), title_v2(cx + 5, cy + 1), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 3), title_v2(cx + 3, cy - 3), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 3), title_v2(cx - 5, cy + 5), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx - 5, cy + 5), title_v2(cx + 3, cy + 5), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx + 3, cy + 5), title_v2(cx + 3, cy - 1), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(px - 0.5, py - r), title_v2(px + r, py - r), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px + r, py - r), title_v2(px + r, py + 0.5), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px - r, py - 2.5), title_v2(px + 2.5, py - 2.5), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px - r, py - 2.5), title_v2(px - r, py + r), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px - r, py + r), title_v2(px + 2.5, py + r), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px + 2.5, py + r), title_v2(px + 2.5, py - 0.5), stroke, color)
         } else {
-            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 5), title_v2(cx + 5, cy - 5), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx + 5, cy - 5), title_v2(cx + 5, cy + 5), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx - 5, cy + 5), title_v2(cx + 5, cy + 5), 1.2, color)
-            cui.cui_draw_line(ui, title_v2(cx - 5, cy - 5), title_v2(cx - 5, cy + 5), 1.2, color)
+            cui.cui_draw_line(ui, title_v2(px - r, py - r), title_v2(px + r, py - r), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px + r, py - r), title_v2(px + r, py + r), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px - r, py + r), title_v2(px + r, py + r), stroke, color)
+            cui.cui_draw_line(ui, title_v2(px - r, py - r), title_v2(px - r, py + r), stroke, color)
         }
     case 2:
-        cui.cui_draw_line(ui, title_v2(cx - 5, cy - 5), title_v2(cx + 5, cy + 5), 1.2, color)
-        cui.cui_draw_line(ui, title_v2(cx - 5, cy + 5), title_v2(cx + 5, cy - 5), 1.2, color)
+        cui.cui_draw_line(ui, title_v2(px - r, py - r), title_v2(px + r, py + r), stroke, color)
+        cui.cui_draw_line(ui, title_v2(px - r, py + r), title_v2(px + r, py - r), stroke, color)
     }
 }
 
@@ -657,7 +664,8 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     // title bar
     tb := cui.CUI_Rect{rect.x, rect.y, rect.w, TITLE_H}
     cui.cui_draw_rect(ui, tb, cui.cui_corners_all(0), col.title_bg)
-    title_fg := titlebar_active() ? col.title_fg : col.title_inactive
+    active := titlebar_active()
+    title_fg := active ? col.title_fg : col.title_inactive
     if g.title_len > 0 {
         clip := cui.CUI_Rect{rect.x + PAD_X, rect.y, rect.w - TITLE_BTN_W * 3 - PAD_X * 2, TITLE_H}
         if clip.w > 0 {
@@ -672,7 +680,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     for b, i in btns {
         hovered := has_mouse && in_rect(cui.CUI_Rect{b.x + rect.x, b.y + rect.y, b.w, b.h}, mouse_x, mouse_y)
         bg := col.title_bg
-        fg := col.title_icon
+        fg := active ? col.title_icon : col.title_inactive
         if hovered {
             if i == 2 {
                 bg = col.title_close_hover
