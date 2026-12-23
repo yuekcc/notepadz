@@ -101,6 +101,10 @@ titlebar_wndproc :: proc "system" (hwnd: windows.HWND, msg: windows.UINT, wp: wi
         return windows.HTCLIENT
     } else if msg == windows.WM_NCMOUSEMOVE || msg == windows.WM_MOUSELEAVE {
         windows.InvalidateRect(hwnd, nil, false)
+    } else if msg == windows.WM_NCPAINT || msg == 0x00AE || msg == 0x00AF {
+        return 0
+    } else if msg == windows.WM_NCACTIVATE {
+        return 1
     }
     return windows.CallWindowProcW(title_old_proc, hwnd, msg, wp, lp)
 }
