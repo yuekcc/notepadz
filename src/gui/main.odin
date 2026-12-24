@@ -12,18 +12,27 @@ import hl "../highlight"
 
 APP_TITLE :: "notepadz"
 
-configure_font :: proc(ui: ^cui.CUI_Ctx) {
-    font: i32 = -1
+load_user_font :: proc(ui: ^cui.CUI_Ctx, filename: string) -> i32 {
     if local := os.get_env("LOCALAPPDATA", context.temp_allocator); len(local) > 0 {
-        path := strings.concatenate({local, `\Microsoft\Windows\Fonts\MapleMonoNormalNL-NF-CN-Regular.ttf`}, context.temp_allocator)
-        font = cui.cui_font_load_file(ui, strings.clone_to_cstring(path, context.temp_allocator))
+        path := strings.concatenate({local, `\Microsoft\Windows\Fonts\`, filename}, context.temp_allocator)
+        font := cui.cui_font_load_file(ui, strings.clone_to_cstring(path, context.temp_allocator))
+        if font >= 0 do return font
     }
+    path := strings.concatenate({`C:\Windows\Fonts\`, filename}, context.temp_allocator)
+    return cui.cui_font_load_file(ui, strings.clone_to_cstring(path, context.temp_allocator))
+}
+
+configure_font :: proc(ui: ^cui.CUI_Ctx) {
+    font := load_user_font(ui, "MapleMonoNormalNL-NF-CN-Regular.ttf")
+    fallback := load_user_font(ui, "Deng.ttf")
     if font < 0 {
-        font = cui.cui_font_load_file(ui, `C:\Windows\Fonts\MapleMonoNormalNL-NF-CN-Regular.ttf`)
-    }
-    if font < 0 {
-        fmt.eprintln("failed to load font: Maple Mono Normal NL NF CN")
-        return
+        if fallback < 0 {
+            fmt.eprintln("failed to load font: Maple Mono Normal NL NF CN, DengXian")
+            return
+        }
+        font = fallback
+    } else if fallback >= 0 {
+        cui.cui_font_add_fallback(ui, font, fallback)
     }
     cui.cui_font_set_role(ui, cui.CUI_FONT_BODY, font)
     cui.cui_font_set_role(ui, cui.CUI_FONT_MEDIUM, font)
