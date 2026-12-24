@@ -901,6 +901,30 @@ test_replace_all_at_end_of_text :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_find_after_edit_without_match :: proc(t: ^testing.T) {
+    b := prep_buffer("bar ")
+    defer release_buffer(b)
+    ok := text_buffer_find_and_select(b, "foo", Search_Options{})
+    testing.expect(t, ok)
+    testing.expect(t, !text_buffer_has_selection(b))
+
+    ok = text_buffer_find_and_replace(b, "foo", Search_Options{}, transmute([]u8)string("x"))
+    testing.expect(t, ok)
+    got := text_buffer_flatten(b, context.temp_allocator)
+    testing.expect(t, bytes.equal(got, transmute([]u8)string("bar ")))
+
+    text_buffer_write_raw(b, transmute([]u8)string("foo foo "))
+
+    expected := [][2]int{{0, 3}, {4, 7}, {0, 3}}
+    for e in expected {
+        ok = text_buffer_find_and_select(b, "foo", Search_Options{})
+        testing.expect(t, ok)
+        beg, end, has := text_buffer_selection_range(b)
+        testing.expectf(t, has && beg.offset == e[0] && end.offset == e[1], "got %d:%d want %d:%d", beg.offset, end.offset, e[0], e[1])
+    }
+}
+
+@(test)
 test_replace_at_end_wraps_to_first_match :: proc(t: ^testing.T) {
     b := prep_buffer("foo foo")
     defer release_buffer(b)

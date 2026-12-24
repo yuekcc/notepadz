@@ -61,6 +61,7 @@ find_advance_past_zero_width :: proc(b: ^Text_Buffer, offset: int) -> (int, bool
 find_select_next :: proc(b: ^Text_Buffer, search: ^Search_Active, offset: int, wrap: bool) -> (int, int, bool, bool) {
     if search.buffer_generation != b.buffer.generation {
         search.buffer_generation = b.buffer.generation
+        search.no_matches = false
         search.next_search_offset = offset
     } else if search.next_search_offset != offset {
         search.next_search_offset = offset
@@ -113,7 +114,7 @@ text_buffer_find_and_select :: proc(b: ^Text_Buffer, pattern: string, options: S
         b.search = s
     }
 
-    if b.search.no_matches do return true
+    if b.search.no_matches && b.search.buffer_generation == b.buffer.generation do return true
 
     next_offset: int
     if b.selection_generation == b.search.selection_generation {
@@ -156,7 +157,7 @@ fill_replacement :: proc(b: ^Text_Buffer, search: ^Search_Active, replacement: [
 }
 
 text_buffer_find_and_replace :: proc(b: ^Text_Buffer, pattern: string, options: Search_Options, replacement: []u8) -> bool {
-    if b.search.valid && b.search.selection_generation == b.selection_generation {
+    if b.search.valid && !b.search.no_matches && b.search.selection_generation == b.selection_generation {
         zero_width := !b.selection_has
         parts: [dynamic]Replacement_Part
         if b.search.options.use_regex {
