@@ -89,10 +89,17 @@ static DWORD WINAPI cui__file_dialog_thread(void *data) {
             WCHAR name[128];
             cui__to_wide(d->opts->filter_name ? d->opts->filter_name : "Files", name, 128);
             COMDLG_FILTERSPEC types[2];
-            types[0].pszName = name;
-            types[0].pszSpec = spec;
-            types[1].pszName = L"All files";
-            types[1].pszSpec = L"*.*";
+            if (d->opts->kind == CUI_FILE_OPEN) {
+                types[0].pszName = L"All files";
+                types[0].pszSpec = L"*.*";
+                types[1].pszName = name;
+                types[1].pszSpec = spec;
+            } else {
+                types[0].pszName = name;
+                types[0].pszSpec = spec;
+                types[1].pszName = L"All files";
+                types[1].pszSpec = L"*.*";
+            }
             IFileDialog_SetFileTypes(dialog, 2, types);
             IFileDialog_SetFileTypeIndex(dialog, 1);
         }
