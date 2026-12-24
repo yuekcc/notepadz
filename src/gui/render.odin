@@ -150,6 +150,7 @@ Row_Render :: struct {
     line_no: int,
     seg_start, seg_end: int,
     col_start: int,
+    cols: int,
     sel_start_col, sel_end_col: int,
     cursor_col: int,
     show_line_no: bool,
@@ -167,6 +168,8 @@ GUI :: struct {
     margin_cols: int,
     wrap_enabled: bool,
     top_line: int,
+    h_scroll: int,
+    cur_row_col: int,
     scroll_beyond_last_line: bool,
     settings_invalid: bool,
     editor_cols: int,
@@ -179,6 +182,7 @@ GUI :: struct {
     pending_text: [4096]u8,
     pending_text_len: int,
     pending_scroll: f32,
+    pending_scroll_x: f32,
     status_buf: [256]u8,
     status_len: int,
     status_right_buf: [512]u8,
@@ -804,7 +808,8 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     er.y += rect.y
     cui.cui_draw_rect(ui, er, cui.cui_corners_all(0), col.bg)
     cui.cui_push_clip(ui, er)
-    code_left := er.x + f32(g.margin_cols) * g.cell_w
+    code_origin := er.x + f32(g.margin_cols) * g.cell_w
+    code_left := code_origin - f32(g.h_scroll) * g.cell_w
     gutter_right := er.x + f32(g.margin_cols - 2) * g.cell_w
     active_y := int(g.buf.cursor.logical_pos.y)
 
@@ -823,6 +828,14 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
             line_color := is_active ? col.line_no_active : col.line_no
             draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, nx, ry + 2, line_color, num[:digits])
         }
+    }
+
+    code_clip := cui.CUI_Rect{code_origin, er.y, max(er.x + er.w - code_origin, 0), er.h}
+    cui.cui_push_clip(ui, code_clip)
+    for ri in 0 ..< g.rows_len {
+        row := &g.rows[ri]
+        ry := er.y + f32(ri) * ROW_H
+        if ry + ROW_H > er.y + er.h do break
         if row.sel_end_col > row.sel_start_col {
             sx1 := code_left + f32(row.sel_start_col) * g.cell_w
             sx2 := code_left + f32(row.sel_end_col) * g.cell_w
@@ -853,6 +866,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
             cui.cui_draw_rect(ui, cui.CUI_Rect{cx, ry + 2, 2, ROW_H - 4}, cui.cui_corners_all(0), col.cursor)
         }
     }
+    cui.cui_pop_clip(ui)
     cui.cui_pop_clip(ui)
 
     // status bar

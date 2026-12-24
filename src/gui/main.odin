@@ -51,6 +51,7 @@ input_hook :: proc "c" (ui: ^cui.CUI_Ctx, ev: ^cui.CUI_Input_Event, user: rawptr
         }
     } else if ev.kind == cui.CUI_INPUT_SCROLL {
         g.pending_scroll += ev.delta.y
+        g.pending_scroll_x += ev.delta.x
     }
     return false
 }
@@ -557,7 +558,7 @@ row_for_mouse :: proc(g: ^GUI, mx, my: f32) -> (row: ^Row_Render, col: int, ok: 
     ri := int((my - g.editor_rect.y) / ROW_H)
     if ri < 0 || ri >= g.rows_len do return nil, 0, false
     code_left := g.editor_rect.x + f32(g.margin_cols) * g.cell_w
-    col = int((mx - code_left) / g.cell_w + 0.5)
+    col = int((mx - code_left) / g.cell_w + 0.5) + g.h_scroll
     if col < 0 do col = 0
     return &g.rows[ri], col, true
 }
@@ -729,15 +730,30 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     }
     if !title_handled && handle_picker(g, ui, mx, my, clicked) do return
 
-    if g.pending_scroll > 0.01 || g.pending_scroll < -0.01 {
-        steps := int(g.pending_scroll * 3.0)
-        if steps == 0 do steps = g.pending_scroll > 0 ? 1 : -1
+    scroll_x := g.pending_scroll_x
+    scroll_y := g.pending_scroll
+    if !g.wrap_enabled && scroll_x == 0 && scroll_y != 0 && (cui.cui_key_mods(ui) & cui.CUI_MOD_SHIFT) != 0 {
+        scroll_x = scroll_y
+        scroll_y = 0
+    }
+    if scroll_x > 0.01 || scroll_x < -0.01 {
+        steps := int(scroll_x * 3.0)
+        if steps == 0 do steps = scroll_x > 0 ? 1 : -1
+        if !g.wrap_enabled {
+            g.h_scroll -= steps
+            if g.h_scroll < 0 do g.h_scroll = 0
+        }
+        g.pending_scroll_x = 0
+    }
+    if scroll_y > 0.01 || scroll_y < -0.01 {
+        steps := int(scroll_y * 3.0)
+        if steps == 0 do steps = scroll_y > 0 ? 1 : -1
         g.top_line -= steps
         ll := int(ec.text_buffer_logical_line_count(&g.buf))
         if g.top_line < 0 do g.top_line = 0
         if g.top_line >= ll do g.top_line = ll - 1
-        g.pending_scroll = 0
     }
+    g.pending_scroll = 0
 
     process_pending_text(g)
 
@@ -1034,6 +1050,7 @@ next_row_slot :: proc(g: ^GUI, idx: int) -> ^Row_Render {
     row.sel_end_col = -1
     row.cursor_col = -1
     row.show_line_no = false
+    row.cols = 0
     return row
 }
 
@@ -1080,6 +1097,7 @@ fill_row :: proc(g: ^GUI, row: ^Row_Render, line: []u8, line_start_doc: int, y: 
     }
     col_at[src_len] = vcol
     disp_at[src_len] = len(row.display)
+    row.cols = vcol
 
     for tok in line_tokens {
         a := max(tok.start, s)
@@ -1142,6 +1160,7 @@ build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool 
 
     g.rows_len = 0
     cursor_seen := false
+    g.cur_row_col = -1
     for y := g.top_line; y < logical_lines && g.rows_len < visible_rows; y += 1 {
         line_start := g.line_starts[y]
         line := line_content(g, y)
@@ -1187,7 +1206,10 @@ build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool 
             row := next_row_slot(g, g.rows_len)
             fill_row(g, row, line, line_start, y, r, rows_in_line, seg_start, seg_end, col_start, tokens[:])
             g.rows_len += 1
-            if row.cursor_col >= 0 do cursor_seen = true
+            if row.cursor_col >= 0 {
+                cursor_seen = true
+                g.cur_row_col = row.cursor_col
+            }
         }
     }
     return cursor_seen
@@ -1289,6 +1311,24 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
             g.top_line = y
             _ = build_rows(g, logical_lines, visible_rows, wrap_col)
         }
+    }
+    if g.wrap_enabled {
+        g.h_scroll = 0
+    } else {
+        if cursor_changed && g.cur_row_col >= 0 {
+            if g.cur_row_col < g.h_scroll {
+                g.h_scroll = g.cur_row_col
+            } else if g.cur_row_col >= g.h_scroll + code_cols {
+                g.h_scroll = g.cur_row_col - code_cols + 1
+            }
+        }
+        max_cols := 0
+        for i in 0 ..< g.rows_len {
+            if g.rows[i].cols > max_cols do max_cols = g.rows[i].cols
+        }
+        max_scroll := max(max_cols + 1 - code_cols, 0)
+        if g.h_scroll > max_scroll do g.h_scroll = max_scroll
+        if g.h_scroll < 0 do g.h_scroll = 0
     }
     g.picker_selected = picker_selected_index(g)
     g.tabs_selected = ec.text_buffer_indent_with_tabs(&g.buf)
