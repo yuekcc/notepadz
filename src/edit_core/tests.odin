@@ -146,6 +146,22 @@ test_measure_forward_word_wrap :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_measure_forward_word_wrap_lookahead :: proc(t: ^testing.T) {
+    // lookahead 必须在文本末尾停止，而不是反复测量最后一个字符簇直到超出折行宽度
+    s := Slice_Doc{data = transmute([]u8)string("foo bar")}
+    cfg := measurement_with_word_wrap_column(measurement_config_new(doc_from_slice(&s)), 8)
+    cursor := measurement_goto_logical(&cfg, Point{6, 0})
+    expect_cursor(t, cursor, Cursor{offset = 6, logical_pos = Point{6, 0}, visual_pos = Point{6, 0}, column = 6, wrap_opp = true}, "eof_lookahead")
+
+    // 视觉目标落在宽字符中间时，lookahead 要包含该字符簇
+    s2 := Slice_Doc{data = transmute([]u8)string("a b\uFF04cd e")}
+    cfg2 := measurement_with_word_wrap_column(measurement_config_new(doc_from_slice(&s2)), 6)
+    cursor2 := measurement_goto_visual(&cfg2, Point{4, 0})
+    testing.expect(t, cursor2.logical_pos == Point{2, 0})
+    testing.expect(t, cursor2.visual_pos == Point{2, 0})
+}
+
+@(test)
 test_measure_forward_word_wrap_resume :: proc(t: ^testing.T) {
     s := Slice_Doc{data = transmute([]u8)string("a bcdefgh")}
     doc := doc_from_slice(&s)

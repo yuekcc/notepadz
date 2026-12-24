@@ -199,6 +199,12 @@ measure_forward :: proc(cfg: ^Measurement_Config, offset_target: int, logical_ta
         if !wrap_opp {
             // Force-wrap already handled above.
         } else if wrap_opp_logical_pos_x != logical_pos_x && visual_pos_y <= visual_target.y {
+            // 从 offset 重新开始迭代：上面的循环可能已经消费了该位置的字符簇（例如视觉目标落在宽字符中间）
+            chunk_iter = utf8_chars_new(doc_read_forward(cfg.buffer, offset), 0)
+            chunk_range_start = offset
+            chunk_range_end = offset + utf8_chars_len(&chunk_iter)
+            props_next_cluster = ucd_start_of_text_properties()
+            offset_lookahead := offset
             visual_pos_x_lookahead := visual_pos_x
             for {
                 props_current_cluster := props_next_cluster
@@ -226,7 +232,7 @@ measure_forward :: proc(cfg: ^Measurement_Config, offset_target: int, logical_ta
                     if ucd_grapheme_cluster_joins_done(state) do break
                 }
 
-                if offset_next_cluster == offset {
+                if offset_next_cluster == offset_lookahead {
                     if utf8_chars_is_empty(&chunk_iter) do break
                     continue
                 }
@@ -251,6 +257,8 @@ measure_forward :: proc(cfg: ^Measurement_Config, offset_target: int, logical_ta
                 } else if !ucd_line_break_joins(props_current_cluster, props_next_cluster) {
                     break
                 }
+
+                offset_lookahead = offset_next_cluster
             }
         }
 
