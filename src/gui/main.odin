@@ -9,7 +9,7 @@ import "core:time"
 import cui "../cui"
 import ec "../edit_core"
 
-APP_TITLE :: "Edit CUI"
+APP_TITLE :: "notepadz"
 
 configure_font :: proc(ui: ^cui.CUI_Ctx) {
     font: i32 = -1

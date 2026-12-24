@@ -7,7 +7,7 @@ cd "$root"
 odin_bin=${ODIN:-odin}
 clang=${CLANG:-/d/app/mingw64/bin/clang}
 ld_path=$(dirname "$clang")/ld.exe
-out=${OUT:-build/edit-gui.exe}
+out=${OUT:-build/notepadz.exe}
 
 mkdir -p "$(dirname "$out")"
 
