@@ -8,6 +8,7 @@ import "core:sys/windows"
 import "core:time"
 import cui "../cui"
 import ec "../edit_core"
+import hl "../highlight"
 
 APP_TITLE :: "notepadz"
 
@@ -77,40 +78,15 @@ update_title :: proc(g: ^GUI) {
 }
 
 language_label :: proc "contextless" (lang_id: string) -> string {
-    switch lang_id {
-    case "": return "Plain Text"
-    case "c": return "C"
-    case "cpp": return "C++"
-    case "csharp": return "C#"
-    case "diff": return "Diff"
-    case "fish": return "Fish"
-    case "fsharp": return "F#"
-    case "gas": return "Assembly (GNU)"
-    case "git-commit": return "Git Commit Message"
-    case "git-rebase": return "Git Rebase Message"
-    case "go": return "Go"
-    case "html": return "HTML"
-    case "java": return "Java"
-    case "javascript": return "JavaScript"
-    case "json": return "JSON"
-    case "lua": return "Lua"
-    case "makefile": return "GNU Make"
-    case "markdown": return "Markdown"
-    case "odin": return "Odin"
-    case "powershell": return "PowerShell"
-    case "properties": return "Properties"
-    case "python": return "Python"
-    case "ruby": return "Ruby"
-    case "rust": return "Rust"
-    case "shell": return "Shell"
-    case "sql": return "SQL"
-    case "toml": return "TOML"
-    case "xml": return "XML"
-    case "yaml": return "YAML"
-    case "zig": return "Zig"
-    case "batch": return "Batch"
+    if len(lang_id) == 0 do return "Plain Text"
+    for lang in hl.LANGUAGES {
+        if lang.id == lang_id do return lang.name
     }
     return lang_id
+}
+
+hl_buf_read_forward :: proc(ctx: rawptr, off: int) -> []u8 {
+    return ec.text_buffer_read_forward(cast(^ec.Text_Buffer)ctx, off)
 }
 
 file_display_name :: proc(g: ^GUI) -> []u8 {
@@ -198,7 +174,7 @@ gui_open_path :: proc(g: ^GUI, path: string) -> bool {
     append(&g.filename, ..transmute([]u8)path)
     g.has_file = true
     g.lang_auto = true
-    g.lang_id = ec.language_id_for_filename(path)
+    g.lang_id = hl.language_id_for_path(path)
     g.top_line = 0
     g.layout_dirty = true
     g.editor_cols = -1
@@ -214,7 +190,7 @@ gui_save_path :: proc(g: ^GUI, path: string) -> bool {
     clear(&g.filename)
     append(&g.filename, ..transmute([]u8)path)
     g.has_file = true
-    if g.lang_auto do g.lang_id = ec.language_id_for_filename(path)
+    if g.lang_auto do g.lang_id = hl.language_id_for_path(path)
     set_status_fmt(g, "Saved %s", path)
     return true
 }
@@ -391,8 +367,8 @@ run_menu_action :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, action: Menu_Action) {
 picker_selected_language :: proc(g: ^GUI) -> int {
     if g.lang_auto do return 0
     if g.lang_id == "" do return 1
-    for def, i in ec.LANGUAGE_DEFS {
-        if def.id == g.lang_id do return i + 2
+    for lang, i in hl.LANGUAGES {
+        if lang.id == g.lang_id do return i + 2
     }
     return -1
 }
@@ -426,13 +402,13 @@ apply_picker_item :: proc(g: ^GUI, index: int) {
     case .Language:
         if index == 0 {
             g.lang_auto = true
-            g.lang_id = g.has_file ? ec.language_id_for_filename(string(g.filename[:])) : ""
+            g.lang_id = g.has_file ? hl.language_id_for_path(string(g.filename[:])) : ""
         } else if index == 1 {
             g.lang_auto = false
             g.lang_id = ""
-        } else if index - 2 < len(ec.LANGUAGE_DEFS) {
+        } else if index - 2 < len(hl.LANGUAGES) {
             g.lang_auto = false
-            g.lang_id = ec.LANGUAGE_DEFS[index - 2].id
+            g.lang_id = hl.LANGUAGES[index - 2].id
         }
     case .LineEnding:
         ec.text_buffer_set_crlf(&g.buf, index == 1)
@@ -1013,7 +989,7 @@ next_row_slot :: proc(g: ^GUI, idx: int) -> ^Row_Render {
     return row
 }
 
-fill_row :: proc(g: ^GUI, row: ^Row_Render, line: []u8, line_start_doc: int, y: int, r: int, rows_in_line: int, seg_start, seg_end, col_start: int, line_tokens: []ec.Highlight_Token) {
+fill_row :: proc(g: ^GUI, row: ^Row_Render, line: []u8, line_start_doc: int, y: int, r: int, rows_in_line: int, seg_start, seg_end, col_start: int, line_tokens: []Line_Token) {
     row.logical_y = y
     row.line_no = y + 1
     row.seg_start = seg_start
@@ -1096,15 +1072,46 @@ fill_row :: proc(g: ^GUI, row: ^Row_Render, line: []u8, line_start_doc: int, y: 
 }
 
 build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool {
+    if y, has := ec.text_buffer_take_highlight_damage(&g.buf); has {
+        hl.cache_invalidate_from(&g.hl_cache, int(y))
+    }
+
+    lang_index := hl.language_index_for_id(g.lang_id)
+    if lang_index != g.hl_lang_index {
+        hl.cache_clear(&g.hl_cache)
+        g.hl_lang_index = lang_index
+    }
+
+    spans := make([dynamic]hl.Highlight_Span, context.temp_allocator)
+    tokens := make([dynamic]Line_Token, context.temp_allocator)
+
+    h: hl.Highlighter
+    hl_active := lang_index >= 0
+    if hl_active {
+        hl.highlighter_init(&h, g.hl_doc, hl.LANGUAGES[lang_index].entrypoint)
+        defer hl.highlighter_destroy(&h)
+    }
+
     g.rows_len = 0
     cursor_seen := false
     for y := g.top_line; y < logical_lines && g.rows_len < visible_rows; y += 1 {
         line_start := g.line_starts[y]
         line := line_content(g, y)
 
-        line_tokens := make([dynamic]ec.Highlight_Token, context.temp_allocator)
-        in_block := false
-        ec.tokenize_line(g.lang_id, line, &in_block, &line_tokens)
+        clear(&tokens)
+        if hl_active {
+            hl.cache_parse_line(&g.hl_cache, &h, y, &spans)
+            for i := 0; i + 1 < len(spans); i += 1 {
+                if spans[i].kind == .Other do continue
+                start := spans[i].start - line_start
+                end := spans[i + 1].start - line_start
+                if start < 0 do start = 0
+                if end > len(line) do end = len(line)
+                if end > start {
+                    append(&tokens, Line_Token{start = start, end = end, kind = spans[i].kind})
+                }
+            }
+        }
 
         rows_in_line := line_visual_rows(g, y, wrap_col)
 
@@ -1130,7 +1137,7 @@ build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool 
             }
             if seg_end < seg_start do seg_end = seg_start
             row := next_row_slot(g, g.rows_len)
-            fill_row(g, row, line, line_start, y, r, rows_in_line, seg_start, seg_end, col_start, line_tokens[:])
+            fill_row(g, row, line, line_start, y, r, rows_in_line, seg_start, seg_end, col_start, tokens[:])
             g.rows_len += 1
             if row.cursor_col >= 0 do cursor_seen = true
         }
@@ -1266,6 +1273,7 @@ gui_destroy :: proc(g: ^GUI) {
     delete(g.filename)
     delete(g.pattern)
     delete(g.replacement)
+    hl.cache_destroy(&g.hl_cache)
     ec.text_buffer_destroy(&g.buf)
     free(g)
 }
@@ -1313,6 +1321,9 @@ main :: proc() {
         os.exit(1)
     }
     g.buf = bb
+    g.hl_cache = hl.cache_new()
+    g.hl_doc = hl.Doc{ctx = rawptr(&g.buf), read_forward = hl_buf_read_forward}
+    g.hl_lang_index = -1
     settings, settings_ok := ec.settings_load()
     ec.text_buffer_set_auto_indent(&g.buf, settings.auto_indent)
     ec.text_buffer_set_trim_auto_whitespace(&g.buf, settings.trim_auto_whitespace)

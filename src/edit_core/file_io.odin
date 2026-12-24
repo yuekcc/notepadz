@@ -290,6 +290,8 @@ recalc_after_content_swap :: proc(b: ^Text_Buffer) {
     text_buffer_undo_barrier(b)
     b.cursor = Cursor{}
     b.newline_norm_has = false
+    b.highlight_damage_y = 0
+    b.highlight_damage_has = true
     text_buffer_set_selection_none(b)
     text_buffer_mark_as_clean(b)
     text_buffer_reflow(b)

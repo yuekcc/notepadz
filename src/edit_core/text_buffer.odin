@@ -116,6 +116,8 @@ Text_Buffer :: struct {
     auto_whitespace_generation: u32,
     line_highlight_enabled: bool,
     ruler: Coord,
+    highlight_damage_y: Coord,
+    highlight_damage_has: bool,
     encoding: string,
     newline_format: Newline_Format,
     newline_norm_has: bool,
@@ -1008,8 +1010,26 @@ edit_delete :: proc(b: ^Text_Buffer, to: Cursor) {
 edit_end :: proc(b: ^Text_Buffer) {
     b.active_edit_depth -= 1
     if b.active_edit_depth > 0 do return
+    if len(b.undo_stack) > 0 {
+        entry := b.undo_stack[len(b.undo_stack) - 1]
+        if entry.kind == .Text do note_highlight_damage(b, entry.logical_y)
+    }
     edit_layout_finish(b)
     text_buffer_recalc_after_content_changed(b)
+}
+
+note_highlight_damage :: proc(b: ^Text_Buffer, y: Coord) {
+    if !b.highlight_damage_has || y < b.highlight_damage_y {
+        b.highlight_damage_y = y
+        b.highlight_damage_has = true
+    }
+}
+
+text_buffer_take_highlight_damage :: proc(b: ^Text_Buffer) -> (Coord, bool) {
+    y := b.highlight_damage_y
+    has := b.highlight_damage_has
+    b.highlight_damage_has = false
+    return y, has
 }
 
 find_newline_byte :: proc(text: []u8, start: int) -> int {
@@ -1526,6 +1546,7 @@ text_buffer_undo_redo :: proc(b: ^Text_Buffer, undo: bool) {
     }
 
     if damage_start == 9223372036854775807 do return
+    note_highlight_damage(b, damage_start)
     text_buffer_recalc_after_content_changed(b)
 }
 

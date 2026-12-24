@@ -2,6 +2,7 @@ package main
 
 import cui "../cui"
 import ec "../edit_core"
+import hl "../highlight"
 
 TITLE_H :: f32(32)
 TITLE_BTN_W :: f32(46)
@@ -134,7 +135,12 @@ menu_kind_at :: proc "contextless" (i: int) -> Menu_Kind {
 
 Token_Render :: struct {
     start, end: int,
-    kind: ec.Highlight_Kind,
+    kind: hl.Highlight_Kind,
+}
+
+Line_Token :: struct {
+    start, end: int,
+    kind: hl.Highlight_Kind,
 }
 
 Row_Render :: struct {
@@ -200,6 +206,9 @@ GUI :: struct {
     lang_auto: bool,
     status_rects: [4]cui.CUI_Rect,
     maximized: bool,
+    hl_cache: hl.Highlighter_Cache,
+    hl_doc: hl.Doc,
+    hl_lang_index: int,
 }
 
 Paint_Colors :: struct {
@@ -211,7 +220,7 @@ Paint_Colors :: struct {
     panel_bg, panel_border: cui.CUI_Color,
     title_bg, title_fg, title_inactive, title_hover, title_close_hover, title_icon: cui.CUI_Color,
     btn_bg, btn_hover, accent_hover: cui.CUI_Color,
-    syntax: [13]cui.CUI_Color,
+    syntax: [hl.HIGHLIGHT_KIND_COUNT]cui.CUI_Color,
 }
 
 paint_colors :: proc "contextless" (ui: ^cui.CUI_Ctx) -> Paint_Colors {
@@ -249,19 +258,28 @@ paint_colors :: proc "contextless" (ui: ^cui.CUI_Ctx) -> Paint_Colors {
     c.btn_bg = c.menu_drop
     c.btn_hover = cui.CUI_Color{0x59, 0x5C, 0x5C, 0xFF}
     c.accent_hover = cui.CUI_Color{0xA2, 0xD2, 0x58, 0xFF}
-    c.syntax[ec.Highlight_Kind.Text] = c.fg
-    c.syntax[ec.Highlight_Kind.Comment] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
-    c.syntax[ec.Highlight_Kind.String] = cui.CUI_Color{0x9E, 0xCE, 0x6A, 0xFF}
-    c.syntax[ec.Highlight_Kind.Number] = cui.CUI_Color{0xE5, 0xC0, 0x7B, 0xFF}
-    c.syntax[ec.Highlight_Kind.Keyword] = cui.CUI_Color{0xC6, 0x92, 0xEA, 0xFF}
-    c.syntax[ec.Highlight_Kind.Type] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[ec.Highlight_Kind.Constant] = cui.CUI_Color{0xE0, 0x8A, 0x7A, 0xFF}
-    c.syntax[ec.Highlight_Kind.Preproc] = cui.CUI_Color{0xE0, 0x8A, 0x7A, 0xFF}
-    c.syntax[ec.Highlight_Kind.Function] = cui.CUI_Color{0x82, 0xAA, 0xFF, 0xFF}
-    c.syntax[ec.Highlight_Kind.Heading] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[ec.Highlight_Kind.Inserted] = cui.CUI_Color{0x8B, 0xD4, 0x9A, 0xFF}
-    c.syntax[ec.Highlight_Kind.Deleted] = cui.CUI_Color{0xE0, 0x7A, 0x7A, 0xFF}
-    c.syntax[ec.Highlight_Kind.Meta] = c.secondary
+    c.syntax[hl.Highlight_Kind.Other] = c.fg
+    c.syntax[hl.Highlight_Kind.Comment] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
+    c.syntax[hl.Highlight_Kind.Method] = cui.CUI_Color{0x82, 0xAA, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.String] = cui.CUI_Color{0x9E, 0xCE, 0x6A, 0xFF}
+    c.syntax[hl.Highlight_Kind.Variable] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.ConstantLanguage] = cui.CUI_Color{0xE0, 0x8A, 0x7A, 0xFF}
+    c.syntax[hl.Highlight_Kind.ConstantNumeric] = cui.CUI_Color{0xE5, 0xC0, 0x7B, 0xFF}
+    c.syntax[hl.Highlight_Kind.KeywordControl] = cui.CUI_Color{0xC6, 0x92, 0xEA, 0xFF}
+    c.syntax[hl.Highlight_Kind.KeywordOther] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.KeywordPreprocessor] = cui.CUI_Color{0xE0, 0x8A, 0x7A, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupBold] = c.fg
+    c.syntax[hl.Highlight_Kind.MarkupChanged] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupDeleted] = cui.CUI_Color{0xE0, 0x7A, 0x7A, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupHeading] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupInserted] = cui.CUI_Color{0x8B, 0xD4, 0x9A, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupItalic] = c.fg
+    c.syntax[hl.Highlight_Kind.MarkupLink] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupList] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.MarkupStrikethrough] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
+    c.syntax[hl.Highlight_Kind.MetaHeader] = c.secondary
+    c.syntax[hl.Highlight_Kind.StorageAnnotation] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
+    c.syntax[hl.Highlight_Kind.StorageType] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
     return c
 }
 
@@ -467,7 +485,7 @@ draw_centered_text :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32
 
 picker_item_count :: proc "contextless" (kind: Picker_Kind) -> int {
     switch kind {
-    case .Language: return len(ec.LANGUAGE_DEFS) + 2
+    case .Language: return len(hl.LANGUAGES) + 2
     case .LineEnding: return 2
     case .Encoding: return len(ENCODING_NAMES)
     case .Indent: return 8
@@ -481,7 +499,7 @@ picker_item_label :: proc "contextless" (kind: Picker_Kind, index: int) -> strin
     case .Language:
         if index == 0 do return "自动检测"
         if index == 1 do return "Plain Text"
-        return language_label(ec.LANGUAGE_DEFS[index - 2].id)
+        return hl.LANGUAGES[index - 2].name
     case .LineEnding:
         return index == 0 ? "LF" : "CRLF"
     case .Encoding:
@@ -812,7 +830,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         for tok in row.tokens {
             if tok.start > pos {
                 seg := disp[pos:tok.start]
-                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[ec.Highlight_Kind.Text], seg)
+                draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[hl.Highlight_Kind.Other], seg)
                 x += bytes_width(ui, cui.CUI_FONT_MONO, FONT_SIZE, seg)
             }
             if tok.end > tok.start {
@@ -824,7 +842,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         }
         if pos < len(disp) {
             seg := disp[pos:]
-            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[ec.Highlight_Kind.Text], seg)
+            draw_text_bytes(ui, cui.CUI_FONT_MONO, FONT_SIZE, x, ry + 2, col.syntax[hl.Highlight_Kind.Other], seg)
         }
         if row.cursor_col >= 0 {
             cx := code_left + f32(row.cursor_col) * g.cell_w

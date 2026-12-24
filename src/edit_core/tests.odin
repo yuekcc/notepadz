@@ -292,58 +292,6 @@ test_wrapped_cursor_can_seek_backward :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_highlight_new_languages :: proc(t: ^testing.T) {
-    testing.expect(t, language_id_for_filename("src/main.rs") == "rust")
-    testing.expect(t, language_id_for_filename("Makefile") == "makefile")
-    testing.expect(t, language_id_for_filename("dir/GNUmakefile") == "makefile")
-    testing.expect(t, language_id_for_filename("Makefile.local") == "makefile")
-    testing.expect(t, language_id_for_filename("rules.mk") == "makefile")
-    testing.expect(t, language_id_for_filename("script.fish") == "fish")
-    testing.expect(t, language_id_for_filename("boot.s") == "gas")
-    testing.expect(t, language_id_for_filename("app.desktop") == "properties")
-
-    tokens := make([dynamic]Highlight_Token, context.temp_allocator)
-    in_block := false
-    tokenize_line("fish", transmute([]u8)string("echo $USER # hi"), &in_block, &tokens)
-    has_var := false
-    has_comment := false
-    for tk in tokens {
-        if tk.kind == .Constant && tk.start == 5 && tk.end == 10 do has_var = true
-        if tk.kind == .Comment && tk.start == 11 do has_comment = true
-    }
-    testing.expect(t, has_var && has_comment)
-
-    clear(&tokens)
-    in_block = false
-    tokenize_line("makefile", transmute([]u8)string("all: $(OBJECTS) # deps"), &in_block, &tokens)
-    has_target := false
-    has_var = false
-    has_comment = false
-    for tk in tokens {
-        if tk.kind == .Function && tk.start == 0 && tk.end == 3 do has_target = true
-        if tk.kind == .Constant && tk.start == 5 && tk.end == 15 do has_var = true
-        if tk.kind == .Comment && tk.start == 16 do has_comment = true
-    }
-    testing.expect(t, has_target && has_var && has_comment)
-
-    clear(&tokens)
-    in_block = false
-    tokenize_line("gas", transmute([]u8)string("mov %rax, #5 # load"), &in_block, &tokens)
-    has_reg := false
-    has_comment = false
-    for tk in tokens {
-        if tk.kind == .Type && tk.start == 4 && tk.end == 8 do has_reg = true
-        if tk.kind == .Comment && tk.start == 13 do has_comment = true
-    }
-    testing.expect(t, has_reg && has_comment)
-
-    clear(&tokens)
-    in_block = false
-    tokenize_line("properties", transmute([]u8)string("[Desktop Entry]"), &in_block, &tokens)
-    testing.expect(t, len(tokens) == 1 && tokens[0].kind == .Meta && tokens[0].start == 0 && tokens[0].end == 15)
-}
-
-@(test)
 test_settings_parse :: proc(t: ^testing.T) {
     s, ok := settings_parse(transmute([]u8)string("{\n}\n"))
     testing.expect(t, ok && s.auto_indent && s.trim_auto_whitespace && s.scroll_beyond_last_line)
