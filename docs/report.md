@@ -4,7 +4,10 @@
 
 ## 目录
 
-- `src/edit_core/`：Odin 核心库（缓冲区、光标/选区、Unicode 分段与宽度、折行测量、撤销/重做、搜索替换、文件读写、行级高亮）。
+- `src/edit_core/`：Odin 核心库（缓冲区、光标/选区、Unicode 分段与宽度、折行测量、撤销/重做、搜索替换、文件读写、设置解析）。
+- `src/highlight/`：语法高亮包（LSH 字节码运行时、`Highlighter`、检查点缓存、glob 文件关联和生成的 `definitions.odin`），不依赖 `edit_core`。
+- `tools/lsh-gen/`：LSH 编译器（Odin 实现），读取 `third_party/lsh/definitions/` 生成 `src/highlight/definitions.odin`。
+- `third_party/lsh/definitions/`：从 Edit 原版复制的 30 个语言定义和 `utility.lsh`。
 - `src/driver/`：Odin 行式脚本驱动，与 Rust 参照驱动同协议。
 - `ref_driver/`：Rust 参照驱动、LSH 基准工具（依赖原始 Edit crate）。
 - `src/bench/`：轨迹回放与缓冲区原型基准。
@@ -12,13 +15,13 @@
 - `src/gui/`：CUI GUI（自绘编辑区 + 核心库模型）。
 - `tools/unicode-gen/`：Unicode 表生成工具（Odin 实现，支持 `--lang=c|rust|odin`）。
 - `docs/`：迁移报告。实测输出可重定向到 `build/` 下的临时文件。
-- `testdata/`：UCD 原始数据、UAX #29 官方测试、轨迹二进制、基准文件。
+- `testdata/`：UCD 原始数据、UAX #29 官方测试、轨迹二进制、基准文件、高亮语料 `highlighting-tests/` 及其期望输出 `highlighting-tests.expected`。
 
 ## 1. 参照系
 
 Rust 原版测试：93 passed。
 
-Odin 核心测试：59 passed。移植项：
+Odin 测试：65 passed（`src/edit_core` 58 + `src/highlight` 7）。移植项：
 
 | 模块 | 数量 | 说明 |
 |---|---:|---|
@@ -27,11 +30,19 @@ Odin 核心测试：59 passed。移植项：
 | navigation | 3 | 词移动、跨块换行、选区 |
 | utf8 | 2 | `Utf8Chars`、`utf8_decode_last` |
 | unicode | 1 | `graphemes_may_join` |
-| highlight | 1 | 新增语言扩展名映射与分词 |
+| highlight | 7 | glob 匹配、文件关联、跨行状态、Markdown 内嵌语言、检查点缓存与失效、31 个语料 golden 对比 |
 | settings | 1 | settings.json 解析（默认值、注释、非法值） |
 | UAX #29 | 1 | 官方 `GraphemeBreakTest-16.0.0.txt`，1093/1093 行通过 |
 
-### 1.1 对齐 Edit v2.1.0
+### 1.1 移植 LSH
+
+按原版完整移植 LSH：
+
+- 编译器：`tools/lsh-gen/` 移植 `crates/lsh/src/compiler/` 的 frontend、regex、IR、optimizer、backend（DFS 线性化、活跃性分析、线性扫描寄存器分配和重定位）与代码生成器，输出 `src/highlight/definitions.odin`。与 Rust 原版 `lsh compile` 的输出逐项对比一致：字节码 41829 字节、106 个 charset、670 个字符串、30 个语言入口、124 条文件关联、22 种高亮种类。
+- 运行时与适配：`src/highlight/runtime.odin` 移植字节码解释器与状态快照/恢复，`highlighter.odin` 移植逐行读取与偏移换算，`cache.odin` 移植每 1024 行检查点和按行失效，`glob.odin` / `language.odin` 移植文件关联；`edit_core` 记录编辑、撤销重做和读取文件时的起始变化行，供 GUI 失效缓存。
+- 验证：`testdata/highlighting-tests/` 的 31 个语料中，30 个有定义的语言与原版 `lsh render` 的逐行输出逐字节一致；`batch.bat` 与原版一致无对应定义。该结果固化为 golden 测试。
+
+### 1.2 对齐 Edit v2.1.0
 
 基准：从 `800c01c`（迁移起点）同步到 `c1c3a54`（v2.1.0 后 1 个 CI 提交）。本次同步的内容：
 
@@ -99,7 +110,7 @@ build/unicode-gen.exe --lang=odin --extended --line-breaks testdata/ucd.nounihan
 
 ### 2.5 语法高亮
 
-原有 27 个语料实测（新增 fish、GNU Make、GNU asm 后共 30 种语言，未重新测速）：
+原型阶段对比过三种方案（27 个语料）：
 
 | 方案 | 覆盖 | 每 80 行成本 |
 |---|---:|---:|
@@ -107,7 +118,14 @@ build/unicode-gen.exe --lang=odin --extended --line-breaks testdata/ucd.nounihan
 | CUI 内置分词器 | 9/27（c、cpp、go、js、json、python、rust、shell、sql） | 全语料 0.039 ms；支持语言 0.070 ms |
 | Odin 简化行级着色 | 27/27 | 0.047–0.051 ms |
 
-选择简化行级着色，放在核心库 `src/edit_core/highlight.odin`，GUI 只画可见行。代价：无法做到 LSH 的完整状态机和高精度多行结构；块注释只跟踪同一行内和简单跨行，语言关键字表是精简版。
+最终按“移植原版 LSH 实现”改为完整移植：编译器 `tools/lsh-gen`、运行时与缓存都在 `src/highlight/`，语言定义放在 `third_party/lsh/definitions/`，共 30 种语言、22 种高亮种类。重新生成定义：
+
+```
+odin build tools/lsh-gen -out:build/lsh-gen.exe -o:speed
+build/lsh-gen.exe third_party/lsh/definitions src/highlight/definitions.odin
+```
+
+GUI 只为可见逻辑行取高亮：每帧用新的 `Highlighter` 配合 `Highlighter_Cache` 从最近检查点回放到目标行，编辑时按 `edit_core` 报告的变化行失效检查点。代价：代码量增加约 5000 行 Odin；在 `testdata/large_3mb.rs` 的 `--bench` 中整帧 CPU 仍在毫秒级（进程计时分辨率有限，多次测量在 0.3–1.3 ms/帧之间波动），工作集约 47 MB。
 
 ### 2.6 C ABI 绑定与最小窗口
 
@@ -152,7 +170,8 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 ## 5. 已知限制
 
 - 搜索正则引擎是自实现子集（字面量、`.`、字符类、分组、`^`/`$` 多行、`|`、`* + ? {m,n}`、`\b`/`\d`/`\w`/`\s`、ASCII 大小写不敏感），不覆盖 ICU 全部语法。
-- 高亮为简化行级实现，精确度低于 LSH。
+- 高亮已移植原版 LSH；CUI 文本绘制不支持粗体、斜体、下划线、删除线属性，`markup.bold`/`markup.italic` 等无独立颜色，`markup.link`/`markup.strikethrough` 仅按颜色显示。
+- 与原版一致，超过 32768 字节的单行不参与高亮；`settings.json` 的 `files.associations` 尚未支持。
 - GUI 绘制对宽字符/组合字符的列宽按码点近似；折行和光标定位由核心的 grapheme 测量负责。
 - Odin TextBuffer 回放比 Rust bench 慢约 1.6 倍；gap buffer 本身比 Rust 快。
 
@@ -161,6 +180,9 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 ```
 cd Z:/projects/notepadz
 odin test src/edit_core
+odin test src/highlight
+odin build tools/lsh-gen -out:build/lsh-gen.exe -o:speed
+build/lsh-gen.exe third_party/lsh/definitions src/highlight/definitions.odin
 odin build src/driver -out:build/odin_driver.exe -o:speed
 odin build src/bench -out:build/trace_bench.exe -o:speed && ./build/trace_bench.exe
 ./build.sh
