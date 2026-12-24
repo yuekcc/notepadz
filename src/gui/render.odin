@@ -209,6 +209,8 @@ GUI :: struct {
     hl_cache: hl.Highlighter_Cache,
     hl_doc: hl.Doc,
     hl_lang_index: int,
+    last_cursor_offset: int,
+    last_buffer_generation: u32,
 }
 
 Paint_Colors :: struct {

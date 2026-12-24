@@ -1212,18 +1212,22 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     if g.top_line < 0 do g.top_line = 0
 
     cursor_seen := build_rows(g, logical_lines, visible_rows, wrap_col)
-    if !cursor_seen {
+    cursor_changed := ec.text_buffer_take_cursor_visibility_request(&g.buf) ||
+        g.buf.cursor.offset != g.last_cursor_offset ||
+        ec.text_buffer_generation(&g.buf) != g.last_buffer_generation
+    g.last_cursor_offset = g.buf.cursor.offset
+    g.last_buffer_generation = ec.text_buffer_generation(&g.buf)
+    if cursor_changed && !cursor_seen {
         cur_y := int(g.buf.cursor.logical_pos.y)
-        new_top := g.top_line
         if cur_y < g.top_line {
-            new_top = cur_y
+            g.top_line = cur_y
         } else {
-            new_top = max(cur_y - visible_rows / 2, 0)
-            if new_top == g.top_line && cur_y > g.top_line do new_top = cur_y
+            g.top_line = max(cur_y - visible_rows / 2, 0)
         }
-        if new_top != g.top_line {
-            g.top_line = new_top
-            _ = build_rows(g, logical_lines, visible_rows, wrap_col)
+        cursor_seen = build_rows(g, logical_lines, visible_rows, wrap_col)
+        for !cursor_seen && g.top_line > 0 {
+            g.top_line = max(g.top_line - max(visible_rows / 2, 1), 0)
+            cursor_seen = build_rows(g, logical_lines, visible_rows, wrap_col)
         }
     }
     if !g.scroll_beyond_last_line && g.rows_len < visible_rows && g.top_line > 0 {
@@ -1324,6 +1328,7 @@ main :: proc() {
     g.hl_cache = hl.cache_new()
     g.hl_doc = hl.Doc{ctx = rawptr(&g.buf), read_forward = hl_buf_read_forward}
     g.hl_lang_index = -1
+    g.last_cursor_offset = -1
     settings, settings_ok := ec.settings_load()
     ec.text_buffer_set_auto_indent(&g.buf, settings.auto_indent)
     ec.text_buffer_set_trim_auto_whitespace(&g.buf, settings.trim_auto_whitespace)
