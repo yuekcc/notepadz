@@ -14,9 +14,11 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#define COBJMACROS
 #include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <shellapi.h>
 #include <wchar.h>
 
@@ -29,121 +31,147 @@ static bool cui__to_wide(const char *s, WCHAR *out, int cap) {
     return true;
 }
 
-/* Appends a NUL terminated UTF-16 string at *n; false when it does not fit. */
-static bool cui__w_append(WCHAR *buf, int cap, int *n, const char *s) {
-    if (*n >= cap) return false;
-    int k = MultiByteToWideChar(CP_UTF8, 0, s, -1, buf + *n, cap - *n);
-    if (k <= 0) return false;
-    *n += k;
-    return true;
-}
-
 typedef struct {
     HWND owner;
+    const cui_file_dialog_opts *opts;
     const WCHAR *title;
-    WCHAR *path;
-} cui__folder_dialog;
+    WCHAR default_name[MAX_PATH * 4];
+    char *out;
+    size_t cap;
+} cui__file_dialog;
 
-/* Return S_OK for a filesystem selection, S_FALSE on cancel, or the COM failure. */
-static DWORD WINAPI cui__browse_folder(void *data) {
-    cui__folder_dialog *dialog = data;
+/* Runs the Common Item Dialog on an STA thread and writes the
+ * chosen UTF-8 path to d->out. Returns S_OK, S_FALSE on cancel, or an HRESULT. */
+static DWORD WINAPI cui__file_dialog_thread(void *data) {
+    cui__file_dialog *d = data;
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(com)) return (DWORD)com;
-    BROWSEINFOW info = { 0 };
-    info.hwndOwner = dialog->owner;
-    info.lpszTitle = dialog->title;
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    LPITEMIDLIST pidl = SHBrowseForFolderW(&info);
-    BOOL selected = FALSE;
-    if (pidl) {
-        selected = SHGetPathFromIDListW(pidl, dialog->path);
-        CoTaskMemFree(pidl);
+
+    IFileDialog *dialog = NULL;
+    if (d->opts->kind == CUI_FILE_SAVE) {
+        IFileSaveDialog *save = NULL;
+        if (SUCCEEDED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileSaveDialog, (void **)&save)) && save)
+            dialog = (IFileDialog *)save;
+    } else {
+        IFileOpenDialog *open = NULL;
+        if (SUCCEEDED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&open)) && open)
+            dialog = (IFileDialog *)open;
     }
+    if (!dialog) { CoUninitialize(); return (DWORD)E_FAIL; }
+
+    IFileDialog_SetTitle(dialog, d->title);
+
+    DWORD flags = 0;
+    if (SUCCEEDED(IFileDialog_GetOptions(dialog, &flags))) {
+        flags |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+        if (d->opts->kind == CUI_FILE_FOLDER) flags |= FOS_PICKFOLDERS;
+        else if (d->opts->kind == CUI_FILE_SAVE) flags |= FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN;
+        else flags |= FOS_FILEMUSTEXIST;
+        IFileDialog_SetOptions(dialog, flags);
+    }
+
+    if (d->opts->kind != CUI_FILE_FOLDER && d->opts->filter && *d->opts->filter) {
+        WCHAR spec[512];
+        int n = 0;
+        const char *p = d->opts->filter;
+        while (*p && n + 8 < 511) {
+            const char *e = strchr(p, ';');
+            size_t l = e ? (size_t)(e - p) : strlen(p);
+            if (n) spec[n++] = L';';
+            if (n + (int)l + 3 >= 511) break;
+            spec[n++] = L'*';
+            spec[n++] = L'.';
+            for (size_t i = 0; i < l; i++) spec[n++] = (WCHAR)(unsigned char)p[i];
+            p = e ? e + 1 : p + l;
+        }
+        spec[n] = 0;
+        if (n > 0) {
+            WCHAR name[128];
+            cui__to_wide(d->opts->filter_name ? d->opts->filter_name : "Files", name, 128);
+            COMDLG_FILTERSPEC types[2];
+            types[0].pszName = name;
+            types[0].pszSpec = spec;
+            types[1].pszName = L"All files";
+            types[1].pszSpec = L"*.*";
+            IFileDialog_SetFileTypes(dialog, 2, types);
+            IFileDialog_SetFileTypeIndex(dialog, 1);
+        }
+    }
+
+    if (d->default_name[0]) {
+        WCHAR *slash1 = wcsrchr(d->default_name, L'\\');
+        WCHAR *slash2 = wcsrchr(d->default_name, L'/');
+        WCHAR *slash = slash1 > slash2 ? slash1 : slash2;
+        if (d->opts->kind == CUI_FILE_SAVE && slash) {
+            WCHAR folder[MAX_PATH * 4];
+            size_t flen = (size_t)(slash - d->default_name);
+            if (flen >= MAX_PATH * 4) flen = MAX_PATH * 4 - 1;
+            wmemcpy(folder, d->default_name, flen);
+            folder[flen] = 0;
+            IShellItem *item = NULL;
+            if (SUCCEEDED(SHCreateItemFromParsingName(folder, NULL, &IID_IShellItem, (void **)&item)) && item) {
+                IFileDialog_SetFolder(dialog, item);
+                IShellItem_Release(item);
+            }
+            IFileDialog_SetFileName(dialog, slash + 1);
+        } else {
+            IFileDialog_SetFileName(dialog, d->default_name);
+        }
+    }
+
+    DWORD result = (DWORD)S_FALSE;
+    HRESULT hr = IFileDialog_Show(dialog, d->owner);
+    if (SUCCEEDED(hr)) {
+        IShellItem *item = NULL;
+        if (SUCCEEDED(IFileDialog_GetResult(dialog, &item)) && item) {
+            PWSTR path = NULL;
+            if (SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path)) && path) {
+                if (WideCharToMultiByte(CP_UTF8, 0, path, -1, d->out, (int)d->cap, NULL, NULL) > 0)
+                    result = (DWORD)S_OK;
+                CoTaskMemFree(path);
+            }
+            IShellItem_Release(item);
+        }
+    } else if (hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        result = (DWORD)hr;
+    }
+
+    IFileDialog_Release(dialog);
     CoUninitialize();
-    return selected ? S_OK : S_FALSE;
+    return result;
 }
 
-/* During the modal call the Shell sends synchronous messages to the owner.
- * Dispatch those without consuming queued input or running the app's timers. */
-static bool cui__choose_folder(HWND owner, const WCHAR *title, WCHAR *path) {
-    cui__folder_dialog dialog = { owner, title, path };
-    DWORD result = cui__browse_folder(&dialog);
-    if (result != (DWORD)RPC_E_CHANGED_MODE) return result == S_OK;
-    HANDLE thread = CreateThread(NULL, 0, cui__browse_folder, &dialog, 0, NULL);
-    if (!thread) return false;
-    while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) {
-        MSG message;
-        PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+static bool cui__choose_file(cui__file_dialog *d) {
+    DWORD result = cui__file_dialog_thread(d);
+    if (result == (DWORD)RPC_E_CHANGED_MODE) {
+        HANDLE thread = CreateThread(NULL, 0, cui__file_dialog_thread, d, 0, NULL);
+        if (!thread) return false;
+        while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) {
+            MSG message;
+            PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+        WaitForSingleObject(thread, INFINITE);
+        DWORD code = (DWORD)E_FAIL;
+        BOOL finished = GetExitCodeThread(thread, &code);
+        CloseHandle(thread);
+        result = finished ? code : (DWORD)E_FAIL;
     }
-    WaitForSingleObject(thread, INFINITE);
-    BOOL finished = GetExitCodeThread(thread, &result);
-    CloseHandle(thread);
-    return finished && result == S_OK;
+    return result == (DWORD)S_OK;
 }
 
 bool cui__plat_file_dialog(cui_app *app, const cui_file_dialog_opts *o, char *out, size_t cap) {
     (void)app;
-    HWND owner = GetActiveWindow();
+    cui__file_dialog dialog;
+    memset(&dialog, 0, sizeof dialog);
+    dialog.owner = GetActiveWindow();
+    dialog.opts = o;
+    dialog.out = out;
+    dialog.cap = cap;
     WCHAR title[256];
     cui__to_wide(o->title ? o->title : (o->kind == CUI_FILE_SAVE ? "Save" : "Open"), title, 256);
-    WCHAR path[MAX_PATH * 4] = { 0 };
-    if (o->kind == CUI_FILE_FOLDER) {
-        if (!cui__choose_folder(owner, title, path)) return false;
-    } else {
-        /* filter: "Images\0*.png;*.jpg\0All files\0*.*\0\0" */
-        WCHAR filter[512];
-        int n = 0;
-        bool fit = true;
-        if (o->filter && *o->filter) {
-            char spec[400];
-            size_t k = 0;
-            for (const char *p = o->filter; *p && k + 8 < sizeof spec;) {
-                const char *e = strchr(p, ';');
-                size_t l = e ? (size_t)(e - p) : strlen(p);
-                k += (size_t)snprintf(spec + k, sizeof spec - k, "%s*.%.*s", k ? ";" : "", (int)l, p);
-                p = e ? e + 1 : p + l;
-            }
-            fit = cui__w_append(filter, 511, &n, o->filter_name ? o->filter_name : "Files") && cui__w_append(filter, 511, &n, spec);
-        }
-        if (!fit) n = 0;
-        if (!cui__w_append(filter, 511, &n, "All files") || !cui__w_append(filter, 511, &n, "*.*")) n = 0;
-        filter[n] = 0;   /* list ends with an empty string */
-        if (o->default_name) cui__to_wide(o->default_name, path, MAX_PATH * 4);
-        OPENFILENAMEW ofn;
-        memset(&ofn, 0, sizeof ofn);
-        ofn.lStructSize = sizeof ofn;
-        ofn.hwndOwner = owner;
-        ofn.lpstrFilter = filter;
-        ofn.lpstrFile = path;
-        ofn.nMaxFile = MAX_PATH * 4;
-        ofn.lpstrTitle = title;
-        ofn.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | (o->kind == CUI_FILE_SAVE ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-        WCHAR directory[MAX_PATH * 4];
-        if (o->kind == CUI_FILE_SAVE) {
-            ofn.Flags |= OFN_NOTESTFILECREATE;
-            if (wcspbrk(path, L"\\/")) {
-                WCHAR *name = NULL;
-                DWORD length = GetFullPathNameW(path, MAX_PATH * 4, directory, &name);
-                if (length && length < MAX_PATH * 4) {
-                    if (name) {
-                        wmemcpy(path, name, wcslen(name) + 1);
-                        *name = 0;
-                    } else {
-                        path[0] = 0;
-                    }
-                    ofn.lpstrInitialDir = directory;
-                }
-            }
-        }
-        /* OFN_NOCHANGEDIR does not hold for GetOpenFileName, and a Save dialog that
-         * opens in lpstrInitialDir can return with the current directory there. */
-        WCHAR cwd[MAX_PATH * 4];
-        DWORD cwd_len = GetCurrentDirectoryW(MAX_PATH * 4, cwd);
-        BOOL ok = o->kind == CUI_FILE_SAVE ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
-        if (cwd_len && cwd_len < MAX_PATH * 4) SetCurrentDirectoryW(cwd);
-        if (!ok) return false;
-    }
-    return WideCharToMultiByte(CP_UTF8, 0, path, -1, out, (int)cap, NULL, NULL) > 0;
+    dialog.title = title;
+    if (o->default_name) cui__to_wide(o->default_name, dialog.default_name, MAX_PATH * 4);
+    return cui__choose_file(&dialog);
 }
 
 bool cui__plat_open_url(const char *url) {

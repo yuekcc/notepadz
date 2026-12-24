@@ -12,7 +12,7 @@ out=${OUT:-build/notepadz.exe}
 
 mkdir -p "$(dirname "$out")"
 
-if [[ ! -f build/cui_clang/libcui.a ]]; then
+if [[ ! -f build/cui_clang/libcui.a ]] || [[ -n "$(find third_party/cui -newer build/cui_clang/libcui.a -print -quit)" ]]; then
     build/build_cui_clang.sh
 fi
 
@@ -30,6 +30,6 @@ fi
     build/gui.obj build/cui_clang/libcui.a build/win_shim.o build/cui_shim.o build/notepad_icon.o \
     --ld-path="$ld_path" \
     -o "$out" \
-    -luser32 -lgdi32 -lopengl32 -lshell32 -limm32 -ldwmapi -lcomdlg32 -lole32 -ladvapi32 -lpsapi -lbcrypt
+    -luser32 -lgdi32 -lopengl32 -lshell32 -limm32 -ldwmapi -lcomdlg32 -lole32 -luuid -ladvapi32 -lpsapi -lbcrypt
 
 echo "built $out"
