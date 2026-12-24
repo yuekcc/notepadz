@@ -471,6 +471,19 @@ find_field_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, vw: f32, index: int) ->
     return cui.CUI_Rect{x, find_btn_top(index), w, FIND_CTRL_H}
 }
 
+@(private)
+APP_VERSION_BYTES :: #load("../../VERSION")
+
+app_version :: proc "contextless" () -> string {
+    v := string(APP_VERSION_BYTES)
+    for len(v) > 0 {
+        c := v[len(v) - 1]
+        if c != '\n' && c != '\r' && c != ' ' && c != '\t' do break
+        v = v[:len(v) - 1]
+    }
+    return v
+}
+
 in_rect :: proc "contextless" (r: cui.CUI_Rect, x, y: f32) -> bool {
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
@@ -1002,8 +1015,11 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         cui.cui_draw_rect_border(ui, ar, cui.cui_corners_all(0), col.panel_bg, col.panel_border, 1)
         draw_text_lit(ui, cui.CUI_FONT_BODY, 13, ar.x + 16, ar.y + 8, col.menu_fg, "关于")
         cx := ar.x + ar.w * 0.5
-        draw_centered_text(ui, cui.CUI_FONT_MEDIUM, 15, cx, ar.y + 68, col.menu_fg, "Edit CUI")
-        draw_centered_text(ui, cui.CUI_FONT_BODY, 13, cx, ar.y + 100, col.menu_fg, "版本: 0.1.0")
+        draw_centered_text(ui, cui.CUI_FONT_MEDIUM, 15, cx, ar.y + 68, col.menu_fg, "Notepadz")
+        vb: [64]u8
+        vp := append_lit(vb[:], 0, "版本: ")
+        vp = append_lit(vb[:], vp, app_version())
+        draw_centered_text(ui, cui.CUI_FONT_BODY, 13, cx, ar.y + 100, col.menu_fg, string(vb[:vp]))
         draw_centered_text(ui, cui.CUI_FONT_BODY, 13, cx, ar.y + 128, col.secondary, "Odin + CUI 文本编辑器")
         ok := about_ok_rect(g.viewport)
         ok.x += rect.x
