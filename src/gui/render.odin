@@ -193,6 +193,8 @@ GUI :: struct {
     sel_has: bool,
     sel_beg_off, sel_end_off: int,
     dragging: bool,
+    drag_word: bool,
+    drag_word_beg, drag_word_end: int,
     title_prev: [512]u8,
     title_prev_len: int,
     menu_open: Menu_Kind,

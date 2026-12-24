@@ -153,7 +153,7 @@ GUI 只为可见逻辑行取高亮：每帧用新的 `Highlighter` 配合 `Highl
 
 输入 `alpha\nbeta\n` 后的实际字节为 `58595a4f4d4547410a626574610a`（`XYZOMEGA\nbeta\n`）；CRLF 输入得到 `58595a4f4d4547410d0a626574610d0a`（换行保持 CRLF）。状态栏分别显示 `Ln 1, Col 9 | UTF-8 | LF | wrap on | saved` 和 `... CRLF ...`。
 
-GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 撤销、Ctrl+Y/Ctrl+Shift+Z 重做、Ctrl+F 查找、Ctrl+H 替换、Ctrl+A 全选、Ctrl+C/X/V 剪贴板、Ctrl+W 折行开关、Ctrl+T 覆盖模式、Ctrl+Q 退出；方向/Home/End/PageUp/PageDown、Shift 扩展选区、Tab/Shift+Tab 缩进；查找栏支持 Aa/W/.* 切换。
+GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 撤销、Ctrl+Y/Ctrl+Shift+Z 重做、Ctrl+F 查找、Ctrl+H 替换、Ctrl+A 全选、Ctrl+C/X/V 剪贴板、Ctrl+W 折行开关、Ctrl+T 覆盖模式、Ctrl+Q 退出；方向/Home/End/PageUp/PageDown、Shift 扩展选区、Tab/Shift+Tab 缩进；查找栏支持 Aa/W/.* 切换。编辑区双击选中一个词，双击后按住拖动按词扩展选区（连击判定用 CUI 的 `click_count`，0.4 秒且位移小于 5 px 内算连击；词边界由核心 `word_select` 决定）。
 
 ## 4. 当前默认的产品选择（待确认）
 

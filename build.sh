@@ -16,6 +16,7 @@ if [[ ! -f build/cui_clang/libcui.a ]]; then
 fi
 
 "$clang" -c src/win_shim.S -o build/win_shim.o
+"$clang" -O2 -std=gnu99 -I third_party/cui/include -I third_party/cui/src -c src/cui/cui_shim.c -o build/cui_shim.o
 
 "$odin_bin" build src/gui \
     -build-mode:obj \
@@ -24,7 +25,7 @@ fi
     -subsystem:windows
 
 "$clang" -municode -mwindows \
-    build/gui.obj build/cui_clang/libcui.a build/win_shim.o \
+    build/gui.obj build/cui_clang/libcui.a build/win_shim.o build/cui_shim.o \
     --ld-path="$ld_path" \
     -o "$out" \
     -luser32 -lgdi32 -lopengl32 -lshell32 -limm32 -ldwmapi -lcomdlg32 -lole32 -ladvapi32 -lpsapi -lbcrypt

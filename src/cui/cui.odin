@@ -278,6 +278,7 @@ foreign cui_lib {
     cui_mouse_pos :: proc(ui: ^CUI_Ctx) -> CUI_Vec2 ---
     cui_mouse_down :: proc(ui: ^CUI_Ctx, button: i32) -> bool ---
     cui_mouse_clicked :: proc(ui: ^CUI_Ctx, button: i32) -> bool ---
+    cui_mouse_click_count :: proc(ui: ^CUI_Ctx) -> i32 ---
 
     cui_draw_rect :: proc(ui: ^CUI_Ctx, r: CUI_Rect, radius: CUI_Corners, fill: CUI_Color) ---
     cui_draw_rect_border :: proc(ui: ^CUI_Ctx, r: CUI_Rect, radius: CUI_Corners, fill, border: CUI_Color, border_width: f32) ---

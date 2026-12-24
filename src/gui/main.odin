@@ -588,14 +588,46 @@ offset_for_row_col :: proc(g: ^GUI, row: ^Row_Render, target_col: int) -> int {
     return line_start + row.seg_start + len(seg)
 }
 
+set_selection_offsets :: proc(g: ^GUI, anchor_off, focus_off: int) {
+    ec.text_buffer_cursor_move_to_offset(&g.buf, anchor_off)
+    ec.text_buffer_selection_update_offset(&g.buf, focus_off)
+}
+
 handle_editor_click :: proc(g: ^GUI, mx, my: f32, extend: bool) {
     row, col, ok := row_for_mouse(g, mx, my)
     if !ok do return
     off := offset_for_row_col(g, row, col)
     if extend {
-        ec.text_buffer_selection_update_offset(&g.buf, off)
+        if g.drag_word {
+            wb, we := ec.word_select(ec.text_buffer_doc(&g.buf), off)
+            if off < g.drag_word_beg {
+                set_selection_offsets(g, g.drag_word_end, wb)
+            } else if off > g.drag_word_end {
+                set_selection_offsets(g, g.drag_word_beg, we)
+            } else {
+                set_selection_offsets(g, g.drag_word_beg, g.drag_word_end)
+            }
+        } else {
+            ec.text_buffer_selection_update_offset(&g.buf, off)
+        }
     } else {
         ec.text_buffer_cursor_move_to_offset(&g.buf, off)
+    }
+}
+
+handle_editor_double_click :: proc(g: ^GUI, mx, my: f32) {
+    row, col, ok := row_for_mouse(g, mx, my)
+    if !ok do return
+    off := offset_for_row_col(g, row, col)
+    ec.text_buffer_cursor_move_to_offset(&g.buf, off)
+    ec.text_buffer_select_word(&g.buf)
+    beg, end, has := ec.text_buffer_selection_range(&g.buf)
+    if has {
+        g.drag_word_beg = beg.offset
+        g.drag_word_end = end.offset
+    } else {
+        g.drag_word_beg = off
+        g.drag_word_end = off
     }
 }
 
@@ -750,7 +782,13 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
             if mx >= g.editor_rect.x && mx < g.editor_rect.x + g.editor_rect.w &&
                my >= g.editor_rect.y && my < g.editor_rect.y + g.editor_rect.h {
                 g.focus_field = 0
-                handle_editor_click(g, mx, my, false)
+                if cui.cui_mouse_click_count(ui) >= 2 {
+                    handle_editor_double_click(g, mx, my)
+                    g.drag_word = true
+                } else {
+                    handle_editor_click(g, mx, my, false)
+                    g.drag_word = false
+                }
                 g.dragging = true
             }
         }
@@ -758,6 +796,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         handle_editor_click(g, mx, my, true)
     } else if !mouse_down {
         g.dragging = false
+        g.drag_word = false
     }
 
     if g.menu_open != .None && cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
