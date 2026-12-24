@@ -18,16 +18,29 @@
 
 Rust 原版测试：93 passed。
 
-Odin 核心测试：52 passed。移植项：
+Odin 核心测试：59 passed。移植项：
 
 | 模块 | 数量 | 说明 |
 |---|---:|---|
-| buffer | 29 | 逐项移植 `buffer/mod.rs` 的 29 个测试（撤销/重做、组合、折行、覆盖、替换、缩进、移动行、换行格式等） |
-| measurement | 16 | 折行、宽字符、Tab、分块、CRLF、视觉定位 |
+| buffer | 33 | 逐项移植 `buffer/mod.rs` 的测试（撤销/重做、组合、折行、覆盖、替换、缩进、移动行、换行格式、autoIndent/trimAutoWhitespace、搜索无结果后编辑等） |
+| measurement | 17 | 折行、宽字符、Tab、分块、CRLF、视觉定位、折行 EOF lookahead |
 | navigation | 3 | 词移动、跨块换行、选区 |
 | utf8 | 2 | `Utf8Chars`、`utf8_decode_last` |
 | unicode | 1 | `graphemes_may_join` |
+| highlight | 1 | 新增语言扩展名映射与分词 |
+| settings | 1 | settings.json 解析（默认值、注释、非法值） |
 | UAX #29 | 1 | 官方 `GraphemeBreakTest-16.0.0.txt`，1093/1093 行通过 |
+
+### 1.1 对齐 Edit v2.1.0
+
+基准：从 `800c01c`（迁移起点）同步到 `c1c3a54`（v2.1.0 后 1 个 CI 提交）。本次同步的内容：
+
+- `autoIndent` / `trimAutoWhitespace`：`Text_Buffer` 新增开关与自动缩进空白记录，写入换行时复制缩进，在自动缩进空白以外的位置编辑、退格取消缩进、剪切或移动行时裁掉该空白，裁剪并入同一撤销步；GUI 按设置默认开启。
+- 折行 EOF 光标移动：lookahead 从 `offset` 重新迭代并记录 `offset_lookahead`，修复文本末尾重复测量最后一个字符簇以及视觉目标落在宽字符中间时漏算该簇。
+- 搜索无结果后编辑：`no_matches` 仅在 `buffer_generation` 未变时生效，替换路径忽略 `no_matches` 状态，编辑后重新搜索。
+- 高亮新增 fish、GNU Make、GNU asm 三种语言，`.desktop` 归入 properties，并修正 properties 的节头与 `key[下标]` 识别；共 30 种语言。
+- settings.json：读取 `%APPDATA%\notepadz\settings.json`（JSONC，支持注释与尾逗号），支持 `editor.autoIndent`（`keep`/`none`，默认 `keep`）、`editor.trimAutoWhitespace`（默认 `true`）、`editor.scrollBeyondLastLine`（默认 `true`）；解析失败时使用默认值并在状态栏右侧提示。`scrollBeyondLastLine=false` 时视口底部不再留空。
+- 不适用的上游改动：文档切换保留滚动位置（notepadz 单文档）、glob 文件关联（无 glob 引擎与设置项）、UTF-8 BOM 重开（读取路径已处理 `UTF-8 BOM`）、翻译、版本号与 CI。
 
 ## 2. 原型实验与选择
 
@@ -80,13 +93,13 @@ build/unicode-gen.exe --lang=odin --extended --line-breaks testdata/ucd.nounihan
 | 方案 | CPU ms/帧 | 工作集 | 功能覆盖 |
 |---|---:|---:|---|
 | `cui_code_editor`（C 基准） | 5.94 | 21.1 MB（固定 8 MB 缓冲） | 有撤销/重做；无折行；查找只支持字面量；无替换/正则；内置 9 种语言高亮；容量固定 |
-| 自绘 canvas + Odin 核心模型 | 0.52 | 28.1 MB | 折行、撤销/重做、查找替换（大小写/全词/正则）、27 种语言行级高亮、UTF-8/UTF-16/UTF-32/GB18030 读写、原生文件对话框 |
+| 自绘 canvas + Odin 核心模型 | 0.52 | 28.1 MB | 折行、撤销/重做、查找替换（大小写/全词/正则）、30 种语言行级高亮、UTF-8/UTF-16/UTF-32/GB18030 读写、原生文件对话框 |
 
 选择自绘 canvas + 核心模型。代价：自己实现绘制、命中测试、输入处理和滚动；多约 7 MB 工作集（核心保存完整文档并带渲染缓存）。数据见上述基准运行输出。
 
 ### 2.5 语法高亮
 
-27 个语料实测：
+原有 27 个语料实测（新增 fish、GNU Make、GNU asm 后共 30 种语言，未重新测速）：
 
 | 方案 | 覆盖 | 每 80 行成本 |
 |---|---:|---:|
@@ -131,7 +144,7 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 - 保留功能：折行、覆盖模式、搜索替换、多语言高亮、原生文件对话框、撤销/重做。
 - 界面风格：CUI 深色主题、蓝色强调色、单窗口自绘编辑区。
 - 快捷键：Windows 常见方案（上列）。
-- 设置持久化：未实现（每次启动默认值）。
+- 设置持久化：已实现，读取 `%APPDATA%\notepadz\settings.json`（JSONC），启动时生效；支持 `editor.autoIndent`、`editor.trimAutoWhitespace`、`editor.scrollBeyondLastLine`。
 - 界面语言：仅英文界面字符串。
 - 终端 TUI：未移植（按“GUI 用不到的不移植”）。
 - 目标平台：Windows 11 x64（CUI Win32 后端，自动优先 OpenGL、失败回退软件渲染）。
@@ -146,7 +159,7 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 ## 6. 复现命令
 
 ```
-cd Z:/projects/edit-cui
+cd Z:/projects/notepadz
 odin test src/edit_core
 odin build src/driver -out:build/odin_driver.exe -o:speed
 odin build src/bench -out:build/trace_bench.exe -o:speed && ./build/trace_bench.exe
