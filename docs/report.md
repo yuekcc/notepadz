@@ -171,7 +171,7 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 
 ## 5. 已知限制
 
-- 搜索正则引擎是自实现子集（字面量、`.`、字符类、分组、`^`/`$` 多行、`|`、`* + ? {m,n}`、`\b`/`\d`/`\w`/`\s`、ASCII 大小写不敏感），不覆盖 ICU 全部语法。
+- 搜索正则使用 Odin 标准库 `core:text/regex`（Thompson NFA 虚拟机）：支持字符类、`\d`/`\w`/`\s`、分组与 `(?:...)`、`|`、`* + ? {m,n}` 及惰性量词、`^`/`$` 多行与 `\b`，最多 9 个捕获组；不支持环视与反向引用，`\b`/`\w` 按 ASCII 判定，`.` 不匹配换行；多行 `^`/`$` 与全词边界由核心层预处理和后校验实现。
 - 高亮已移植原版 LSH；CUI 文本绘制不支持粗体、斜体、下划线、删除线属性，`markup.bold`/`markup.italic` 等无独立颜色，`markup.link`/`markup.strikethrough` 仅按颜色显示。
 - 与原版一致，超过 32768 字节的单行不参与高亮；`settings.json` 的 `files.associations` 尚未支持。
 - GUI 绘制对宽字符/组合字符的列宽按码点近似；折行和光标定位由核心的 grapheme 测量负责。

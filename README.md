@@ -5,7 +5,7 @@
 ## 功能
 
 - 折行（按 grapheme 簇测量宽度）、覆盖模式、撤销/重做
-- 查找与替换：区分大小写、全词匹配、正则（自实现子集）
+- 查找与替换：区分大小写、全词匹配、正则（Odin 标准库 `core:text/regex` 引擎）
 - 语法高亮：完整移植原版 LSH 字节码运行时，支持 30 种语言（C、C++、C#、Diff、Fish、F#、GNU asm、GNU Make、Git Commit/Rebase Message、Go、Ignore、Java、JavaScript、JSON、LSH、Lua、Markdown、Odin、PowerShell、Properties、Python、Ruby、Rust、Shell Script、SQL、TOML、XML、YAML、Zig），按 1024 行检查点缓存
 - 编码读写：UTF-8、UTF-8 BOM、UTF-16LE/BE、UTF-32LE/BE、GB18030，保留原换行格式（LF/CRLF/CR）
 - 原生文件对话框、剪贴板、输入法候选窗跟随光标
@@ -93,7 +93,7 @@ GUI 自测与基准：
 
 ## 已知限制
 
-- 搜索正则引擎为自实现子集，不覆盖 ICU 全部语法。
+- 搜索正则使用 Odin 标准库 `core:text/regex`：最多 9 个捕获组，不支持环视与反向引用，`\b`/`\w` 按 ASCII 判定；全词匹配按 Unicode 词字符边界校验，`.` 不匹配换行。
 - CUI 文本绘制不支持粗体、斜体、下划线、删除线。
 - 超过 32768 字节的单行不参与高亮；`files.associations` 尚未支持。
 - GUI 绘制对宽字符与组合字符的列宽按码点近似。
