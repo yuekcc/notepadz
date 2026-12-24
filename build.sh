@@ -6,7 +6,8 @@ cd "$root"
 
 odin_bin=${ODIN:-odin}
 clang=${CLANG:-/d/app/mingw64/bin/clang}
-ld_path=$(dirname "$clang")/ld.exe
+tool_dir=$(dirname "$clang")
+ld_path=$tool_dir/ld.exe
 out=${OUT:-build/notepadz.exe}
 
 mkdir -p "$(dirname "$out")"
@@ -16,6 +17,7 @@ if [[ ! -f build/cui_clang/libcui.a ]]; then
 fi
 
 "$clang" -c src/win_shim.S -o build/win_shim.o
+"$tool_dir/windres" src/notepad.rc -O coff -o build/notepad_icon.o
 "$clang" -O2 -std=gnu99 -I third_party/cui/include -I third_party/cui/src -c src/cui/cui_shim.c -o build/cui_shim.o
 
 "$odin_bin" build src/gui \
@@ -25,7 +27,7 @@ fi
     -subsystem:windows
 
 "$clang" -municode -mwindows \
-    build/gui.obj build/cui_clang/libcui.a build/win_shim.o build/cui_shim.o \
+    build/gui.obj build/cui_clang/libcui.a build/win_shim.o build/cui_shim.o build/notepad_icon.o \
     --ld-path="$ld_path" \
     -o "$out" \
     -luser32 -lgdi32 -lopengl32 -lshell32 -limm32 -ldwmapi -lcomdlg32 -lole32 -ladvapi32 -lpsapi -lbcrypt

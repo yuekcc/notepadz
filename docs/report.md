@@ -143,6 +143,8 @@ GUI 只为可见逻辑行取高亮：每帧用新的 `Highlighter` 配合 `Highl
 
 脚本会先通过 `build/build_cui_clang.sh` 构建缺失的 `build/cui_clang/libcui.a`，再用 `odin build -build-mode:obj` 生成目标文件并由 clang 链接为 `build/notepadz.exe`（`-subsystem:windows`，运行时不显示控制台窗口）。
 
+图标由 `src/notepad.ico` 提供，`src/notepad.rc` 以资源 ID 1 引用它，`build.sh` 用 `windres` 编译成 `build/notepad_icon.o` 一起链接进 exe；CUI 在创建窗口时加载该资源作为窗口与任务栏图标。
+
 标题栏为自绘（`src/gui/titlebar.odin` 与 `src/gui/render.odin`）：去掉系统标题栏，保留原生拖动、双击最大化/还原、边缘缩放和 DWM 圆角阴影；绘制标题文字与最小化/最大化/关闭按钮，按钮悬停有高亮（关闭按钮为红色），标题栏区域通过 `WM_NCHITTEST` 返回 `HTCAPTION` 交给系统处理拖动。最大化时按工作区和边框尺寸修正客户区，不遮挡任务栏。自绘标题栏窗口拦截 `WM_NCPAINT`、`WM_NCACTIVATE` 以及未文档化的 `WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`，避免打开原生文件对话框使窗口进入禁用状态时，系统把默认标题栏画回客户区。
 
 输入法定位（`src/gui/ime.odin`）：自绘编辑区与查找/替换框每帧按光标位置调用 IMM32（组合窗口 `CFS_POINT`、候选窗 `CFS_CANDIDATEPOS` 与 `CFS_EXCLUDE`，并设置隐藏系统插入符），在 `WM_IME_STARTCOMPOSITION` 时重新应用，使中文输入法的候选窗跟随光标而不是停在客户区左上角。
