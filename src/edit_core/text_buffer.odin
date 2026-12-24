@@ -109,6 +109,11 @@ Text_Buffer :: struct {
     word_wrap_enabled: bool,
     tab_size: Coord,
     indent_with_tabs: bool,
+    auto_indent: bool,
+    trim_auto_whitespace: bool,
+    auto_whitespace_start: int,
+    auto_whitespace_end: int,
+    auto_whitespace_generation: u32,
     line_highlight_enabled: bool,
     ruler: Coord,
     encoding: string,
@@ -368,6 +373,14 @@ text_buffer_indent_with_tabs :: proc(b: ^Text_Buffer) -> bool {
 
 text_buffer_set_indent_with_tabs :: proc(b: ^Text_Buffer, v: bool) {
     b.indent_with_tabs = v
+}
+
+text_buffer_set_auto_indent :: proc(b: ^Text_Buffer, v: bool) {
+    b.auto_indent = v
+}
+
+text_buffer_set_trim_auto_whitespace :: proc(b: ^Text_Buffer, v: bool) {
+    b.trim_auto_whitespace = v
 }
 
 text_buffer_set_line_highlight_enabled :: proc(b: ^Text_Buffer, v: bool) {
@@ -1020,24 +1033,44 @@ text_buffer_write_raw :: proc(b: ^Text_Buffer, text: []u8) {
 }
 
 text_buffer_write :: proc(b: ^Text_Buffer, text: []u8, at: Cursor, raw: bool) {
-    edit_begun := false
-
     beg, end, has_sel := selection_range_internal(b, false)
-    if has_sel {
-        edit_begin(b, .Write, beg)
-        edit_delete(b, end)
+    if !has_sel {
+        beg = at
+        end = at
+    }
+    if len(text) == 0 && beg.offset == end.offset do return
+
+    indentation: Coord = 0
+    if len(text) > 0 && (text[0] == '\r' || text[0] == '\n') {
+        if !raw && b.auto_indent {
+            indentation = measure_indent_before(b, beg)
+        }
+        if !raw {
+            ws_start, ws_end, ws_ok := auto_whitespace_range(b)
+            if ws_ok && beg.offset >= ws_start && end.offset <= ws_end {
+                beg = cursor_move_to_offset_internal(b, beg, ws_start)
+                end = cursor_move_to_offset_internal(b, beg, ws_end)
+            }
+        }
+    }
+
+    beg, end = trim_auto_whitespace(b, .Write, beg, end)
+
+    edit_begin(b, .Write, beg)
+    edit_delete(b, end)
+    if b.selection_has {
         text_buffer_set_selection_none(b)
-        edit_begun = true
     }
 
     if len(text) == 0 {
-        if edit_begun do edit_end(b)
+        edit_end(b)
         return
     }
 
-    if !edit_begun do edit_begin(b, .Write, at)
-
     offset := 0
+    auto_ws_has := false
+    auto_ws_start := 0
+    auto_ws_end := 0
     newline_buffer := make([dynamic]u8, context.temp_allocator)
     defer delete(newline_buffer)
 
@@ -1073,45 +1106,47 @@ text_buffer_write :: proc(b: ^Text_Buffer, text: []u8, at: Cursor, raw: bool) {
         offset += len(line)
         if offset >= len(text) do break
 
-        clear(&newline_buffer)
-        nf := newline_format_str(b.newline_format)
-        append(&newline_buffer, ..nf)
+        newlines := 0
+        for offset < len(text) && (text[offset] == '\r' || text[offset] == '\n') {
+            b0 := text[offset]
+            newlines += 1
+            offset += 1
+            if b0 == '\r' && offset < len(text) && text[offset] == '\n' {
+                offset += 1
+            }
+        }
 
-        if !raw {
-            line_beg := goto_line_start(b, b.cursor, b.cursor.logical_pos.y)
-            limit := b.cursor.offset
-            off := line_beg.offset
-            newline_indentation: Coord = 0
-            stop := false
-            for off < limit && !stop {
-                chunk := text_buffer_read_forward(b, off)
-                if len(chunk) == 0 do break
-                n := min(len(chunk), limit - off)
-                chunk = chunk[:n]
-                for c in chunk {
-                    if c == ' ' {
-                        newline_indentation += 1
-                    } else if c == '\t' {
-                        newline_indentation += tab_size_eval(b, newline_indentation)
-                    } else {
-                        stop = true
-                        break
-                    }
-                }
-                off += len(chunk)
+        tabs := 0
+        spaces := 0
+        trim := false
+        if !raw && b.auto_indent {
+            if len(line) > 0 {
+                indentation = measure_indent_before(b, b.cursor)
             }
+            spaces = int(indentation)
             if b.indent_with_tabs {
-                tab_count := newline_indentation / b.tab_size
-                for i in 0 ..< tab_count do append(&newline_buffer, '\t')
-                newline_indentation -= tab_count * b.tab_size
+                tabs = spaces / int(b.tab_size)
+                spaces -= tabs * int(b.tab_size)
             }
-            for i in 0 ..< newline_indentation do append(&newline_buffer, ' ')
+            forward := text_buffer_read_forward(b, b.active_edit_off)
+            trim = b.trim_auto_whitespace &&
+                indentation != 0 &&
+                (len(forward) == 0 || forward[0] == '\r' || forward[0] == '\n')
+        }
+
+        clear(&newline_buffer)
+        for i in 1 ..= newlines {
+            append(&newline_buffer, ..newline_format_str(b.newline_format))
+            if i == newlines || !trim {
+                for _ in 0 ..< tabs do append(&newline_buffer, '\t')
+                for _ in 0 ..< spaces do append(&newline_buffer, ' ')
+            }
         }
 
         edit_write(b, newline_buffer[:])
-
-        offset = skip_newline(text, offset)
-        if offset >= len(text) do break
+        auto_ws_has = trim
+        auto_ws_start = b.active_edit_off - tabs - spaces
+        auto_ws_end = b.active_edit_off
     }
 
     if b.insert_final_newline && b.cursor.offset > 0 && b.cursor.offset == text_buffer_length(b) && b.cursor.logical_pos.x > 0 {
@@ -1122,6 +1157,52 @@ text_buffer_write :: proc(b: ^Text_Buffer, text: []u8, at: Cursor, raw: bool) {
     }
 
     edit_end(b)
+
+    if auto_ws_has && auto_ws_end == b.cursor.offset {
+        b.auto_whitespace_start = auto_ws_start
+        b.auto_whitespace_end = auto_ws_end
+        b.auto_whitespace_generation = b.buffer.generation
+    }
+}
+
+measure_indent_before :: proc(b: ^Text_Buffer, cursor: Cursor) -> Coord {
+    line_beg := goto_line_start(b, cursor, cursor.logical_pos.y)
+    _, columns := measure_indent_internal(b, line_beg.offset, cursor.column)
+    return columns
+}
+
+auto_whitespace_range :: proc(b: ^Text_Buffer) -> (start, end: int, ok: bool) {
+    if b.auto_whitespace_generation != b.buffer.generation do return 0, 0, false
+    if b.auto_whitespace_start >= b.auto_whitespace_end do return 0, 0, false
+    return b.auto_whitespace_start, b.auto_whitespace_end, true
+}
+
+// 自动缩进空白不在本次编辑范围内时先裁掉，并把后续编辑的位置调整到删除之后
+trim_auto_whitespace :: proc(b: ^Text_Buffer, history_type: History_Type, beg_in, end_in: Cursor) -> (Cursor, Cursor) {
+    beg := beg_in
+    end := end_in
+    ws_start, ws_end, ok := auto_whitespace_range(b)
+    if ok && (max(beg.offset, end.offset) < ws_start || min(beg.offset, end.offset) > ws_end) {
+        start := cursor_move_to_offset_internal(b, beg, ws_start)
+        stop := cursor_move_to_offset_internal(b, start, ws_end)
+
+        // 把裁剪作为普通编辑并入后续编辑，撤销时能恢复空白
+        edit_begin(b, history_type, start)
+        edit_delete(b, stop)
+        edit_end(b)
+
+        beg = cursor_move_to_logical_internal(b, b.cursor, beg.logical_pos)
+        end = cursor_move_to_logical_internal(b, beg, end.logical_pos)
+    }
+    return beg, end
+}
+
+delete_range :: proc(b: ^Text_Buffer, beg_in, end_in: Cursor) {
+    beg, end := trim_auto_whitespace(b, .Delete, beg_in, end_in)
+    edit_begin(b, .Delete, beg)
+    edit_delete(b, end)
+    edit_end(b)
+    text_buffer_set_selection_none(b)
 }
 
 text_buffer_delete :: proc(b: ^Text_Buffer, granularity: Cursor_Movement, delta: Coord) {
@@ -1135,10 +1216,7 @@ text_buffer_delete :: proc(b: ^Text_Buffer, granularity: Cursor_Movement, delta:
         end = cursor_move_delta_internal(b, beg, granularity, delta)
         if beg.offset == end.offset do return
     }
-    edit_begin(b, .Delete, beg)
-    edit_delete(b, end)
-    edit_end(b)
-    text_buffer_set_selection_none(b)
+    delete_range(b, beg, end)
 }
 
 measure_indent_internal :: proc(b: ^Text_Buffer, offset_in: int, max_columns: Coord) -> (Coord, Coord) {
@@ -1202,9 +1280,7 @@ text_buffer_backspace_with_auto_unindent :: proc(b: ^Text_Buffer, granularity: C
         } else {
             from = line_start
         }
-        edit_begin(b, .Delete, from)
-        edit_delete(b, to)
-        edit_end(b)
+        delete_range(b, from, to)
         return
     }
     text_buffer_delete(b, granularity, -1)
@@ -1275,10 +1351,7 @@ extract_selection :: proc(b: ^Text_Buffer, do_delete: bool) -> [dynamic]u8 {
     gap_buffer_extract_raw(&b.buffer, beg.offset, end.offset, &out, 0)
 
     if do_delete && len(out) > 0 {
-        edit_begin(b, .Delete, beg)
-        edit_delete(b, end)
-        edit_end(b)
-        text_buffer_set_selection_none(b)
+        delete_range(b, beg, end)
     }
 
     if line_copy && !(len(out) > 0 && out[len(out) - 1] == '\n') {
@@ -1323,13 +1396,26 @@ text_buffer_move_selected_lines :: proc(b: ^Text_Buffer, direction: Move_Line_Di
 
     edit_begin_grouping(b)
     {
+        // 下面剪切的是相邻行，而不是正在移动的行：移动这些行时保留自动缩进，否则先裁掉
+        ws_start, ws_end, ws_ok := auto_whitespace_range(b)
+        if ws_ok {
+            start := cursor_move_to_offset_internal(b, cursor, ws_start)
+            if start.logical_pos.y >= beg_y && start.logical_pos.y <= end_y {
+                b.auto_whitespace_start = 0
+                b.auto_whitespace_end = 0
+            } else {
+                stop := cursor_move_to_offset_internal(b, start, ws_end)
+                delete_range(b, start, stop)
+            }
+        }
+
         text_buffer_cursor_move_to_logical(b, Point{0, cut})
         line := extract_selection(b, true)
 
         text_buffer_cursor_move_to_logical(b, Point{0, paste})
         edit_begin(b, .Write, b.cursor)
         if len(line) == 0 || b.cursor.logical_pos.y != paste {
-            text_buffer_write_canon(b, transmute([]u8)string("\n"))
+            text_buffer_write_raw(b, transmute([]u8)string("\n"))
         }
         if len(line) > 0 {
             text_buffer_write_raw(b, line[:])

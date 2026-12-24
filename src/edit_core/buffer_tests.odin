@@ -60,6 +60,14 @@ prep_buffer :: proc(s: string) -> ^Text_Buffer {
     return prep_buffer_bytes(transmute([]u8)s)
 }
 
+prep_auto_indent :: proc(s: string) -> ^Text_Buffer {
+    b := prep_buffer(s)
+    text_buffer_set_auto_indent(b, true)
+    text_buffer_set_trim_auto_whitespace(b, true)
+    text_buffer_cursor_move_to_logical(b, POINT_MAX)
+    return b
+}
+
 buf_stored_bytes :: proc(b: ^Text_Buffer) -> []u8 {
     return text_buffer_flatten(b)
 }
@@ -117,6 +125,94 @@ assert_round_trip :: proc(t: ^testing.T, b: ^Text_Buffer, before: ^Buf_State, ex
         testing.expectf(t, state_eq(&rstate, &after), "redo cycle %d", cycle)
         assert_layout(t, b)
     }
+}
+
+@(test)
+test_auto_indent :: proc(t: ^testing.T) {
+    Case :: struct {
+        initial: string,
+        input: string,
+        auto_indent: bool,
+        trim: bool,
+        expected: string,
+    }
+    cases := []Case{
+        {"  x", "\n\n", true, true, "  x\n\n  "},
+        {"  xy", "\n\n", true, true, "  x\n  \n  y"},
+        {"  x", "\n\n", true, false, "  x\n  \n  "},
+        {"  x", "\n\n", false, true, "  x\n\n"},
+        {"  x", "\n\n\t x\n", true, true, "  x\n\n     x\n     "},
+    }
+    chunk_sizes := []int{1, 0}
+    for c in cases {
+        chunk_sizes[1] = len(c.input)
+        for chunk_size in chunk_sizes {
+            b := prep_buffer(c.initial)
+            defer release_buffer(b)
+            text_buffer_set_auto_indent(b, c.auto_indent)
+            text_buffer_set_trim_auto_whitespace(b, c.trim)
+            text_buffer_cursor_move_to_offset(b, 3)
+            input := transmute([]u8)c.input
+            for off := 0; off < len(input); off += chunk_size {
+                end := min(off + chunk_size, len(input))
+                text_buffer_write_canon(b, input[off:end])
+            }
+            got := text_buffer_flatten(b, context.temp_allocator)
+            testing.expectf(t, bytes.equal(got, transmute([]u8)c.expected), "input=%q chunk=%d got=%q want=%q", c.input, chunk_size, string(got), c.expected)
+        }
+    }
+}
+
+@(test)
+test_trim_auto_whitespace :: proc(t: ^testing.T) {
+    Case :: struct{ offset: int, text, expected: string }
+    cases := []Case{
+        {0, "X", "X    a\r\n"},
+        {9, "\n", "    a\r\n\r\n  "},
+        {9, "X", "    a\r\n  X  "},
+    }
+    for c in cases {
+        b := prep_auto_indent("    a")
+        defer release_buffer(b)
+        text_buffer_set_crlf(b, true)
+        text_buffer_set_word_wrap(b, true)
+        text_buffer_set_width(b, 3)
+        text_buffer_write_canon(b, transmute([]u8)string("\n"))
+        text_buffer_cursor_move_to_offset(b, c.offset)
+        before := buffer_state(b)
+        defer state_free(&before)
+        text_buffer_write_canon(b, transmute([]u8)c.text)
+        assert_round_trip(t, b, &before, transmute([]u8)c.expected)
+    }
+
+    b := prep_auto_indent("  a\n    b\n")
+    defer release_buffer(b)
+    text_buffer_cursor_move_to_offset(b, 3)
+    text_buffer_write_canon(b, transmute([]u8)string("\n"))
+    text_buffer_cursor_move_to_offset(b, 11)
+    before := buffer_state(b)
+    defer state_free(&before)
+    text_buffer_backspace_with_auto_unindent(b, .Grapheme)
+    assert_round_trip(t, b, &before, transmute([]u8)string("  a\n\nb\n"))
+
+    text_buffer_undo(b)
+    cut := extract_selection(b, true)
+    defer delete(cut)
+    testing.expect(t, bytes.equal(cut[:], transmute([]u8)string("    b\n")))
+    assert_round_trip(t, b, &before, transmute([]u8)string("  a\n\n"))
+}
+
+@(test)
+test_trim_auto_whitespace_after_undo :: proc(t: ^testing.T) {
+    b := prep_auto_indent("  a\nbbb")
+    defer release_buffer(b)
+    text_buffer_cursor_move_to_offset(b, 3)
+    text_buffer_write_canon(b, transmute([]u8)string("\n"))
+    text_buffer_undo(b)
+    text_buffer_cursor_move_to_logical(b, POINT_MAX)
+    text_buffer_write_canon(b, transmute([]u8)string("!"))
+    got := text_buffer_flatten(b, context.temp_allocator)
+    testing.expect(t, bytes.equal(got, transmute([]u8)string("  a\nbbb!")))
 }
 
 @(test)
@@ -587,6 +683,23 @@ test_undo_redo_move_lines :: proc(t: ^testing.T) {
         text_buffer_set_crlf(b, c.crlf)
         text_buffer_cursor_move_to_logical(b, Point{1, c.beg})
         text_buffer_selection_update_logical(b, Point{1, c.end})
+        before := buffer_state(b)
+        defer state_free(&before)
+        text_buffer_move_selected_lines(b, c.direction)
+        assert_round_trip(t, b, &before, transmute([]u8)c.expected)
+    }
+
+    Auto_Case :: struct{ y: Coord, direction: Move_Line_Direction, expected: string }
+    auto_cases := []Auto_Case{
+        {1, .Down, "  a\nb\n  \n"},
+        {2, .Up, "  a\nb\n\n"},
+    }
+    for c in auto_cases {
+        b := prep_auto_indent("  a\nb\n")
+        defer release_buffer(b)
+        text_buffer_cursor_move_to_offset(b, 3)
+        text_buffer_write_canon(b, transmute([]u8)string("\n"))
+        text_buffer_cursor_move_to_logical(b, Point{0, c.y})
         before := buffer_state(b)
         defer state_free(&before)
         text_buffer_move_selected_lines(b, c.direction)
