@@ -35,6 +35,9 @@ Highlight_Mode :: enum u8 {
     Yaml,
     Properties,
     Batch,
+    Fish,
+    Gas,
+    Makefile,
     Plain,
 }
 
@@ -64,10 +67,15 @@ LANGUAGE_DEFS := [?]Language_Def{
      "int long float double bool string byte object void decimal",
      "null true false"},
     {"diff", .Diff, "", false, false, false, "", "", ""},
+    {"fish", .Fish, "#", false, false, false,
+     "and begin break case continue else end exit for function if in not or return set switch time while command builtin abbr alias argparse eval exec source",
+     "",
+     "true false"},
     {"fsharp", .CLike, "//", true, false, false,
      "let mutable if then else match with for while do done function fun type module open namespace rec return yield",
      "int int64 float string bool list option unit",
      "None Some true false"},
+    {"gas", .Gas, "#", true, false, false, "", "", ""},
     {"git-commit", .GitCommit, "#", false, false, false, "", "", ""},
     {"git-rebase", .GitRebase, "#", false, false, false, "", "", ""},
     {"go", .CLike, "//", true, false, true,
@@ -88,6 +96,10 @@ LANGUAGE_DEFS := [?]Language_Def{
      "if then else elseif end for while do repeat until function local return break in and or not nil true false",
      "string number boolean table function",
      "nil true false"},
+    {"makefile", .Makefile, "#", false, false, false,
+     "ifeq ifneq ifdef ifndef else endif include -include sinclude define endef export unexport override",
+     "",
+     ""},
     {"markdown", .Markdown, "", false, false, false, "", "", ""},
     {"odin", .CLike, "//", true, true, true,
      "package import main proc struct enum union interface if else for while switch case default break continue return defer when foreign using distinct map dyn",
@@ -148,6 +160,7 @@ language_id_for_filename :: proc(name: string) -> string {
     }
     if base == "COMMIT_EDITMSG" do return "git-commit"
     if base == "git-rebase-todo" do return "git-rebase"
+    if base == "Makefile" || base == "GNUmakefile" || strings.has_prefix(base, "Makefile.") || strings.has_prefix(base, "GNUmakefile.") do return "makefile"
     ext := ""
     for i := len(base) - 1; i >= 0; i -= 1 {
         if base[i] == '.' {
@@ -160,6 +173,8 @@ language_id_for_filename :: proc(name: string) -> string {
     case ".cpp", ".cc", ".cxx", ".hpp", ".hh": return "cpp"
     case ".cs": return "csharp"
     case ".diff", ".patch": return "diff"
+    case ".desktop": return "properties"
+    case ".fish": return "fish"
     case ".fs", ".fsx": return "fsharp"
     case ".go": return "go"
     case ".html", ".htm": return "html"
@@ -168,12 +183,14 @@ language_id_for_filename :: proc(name: string) -> string {
     case ".json": return "json"
     case ".lua": return "lua"
     case ".md": return "markdown"
+    case ".mk", ".mak", ".make": return "makefile"
     case ".odin": return "odin"
     case ".ps1": return "powershell"
     case ".conf", ".properties", ".ini", ".cfg": return "properties"
     case ".py": return "python"
     case ".rb": return "ruby"
     case ".rs": return "rust"
+    case ".s": return "gas"
     case ".sh", ".bash": return "shell"
     case ".sql": return "sql"
     case ".toml": return "toml"
@@ -195,6 +212,10 @@ hl_is_ident_char :: proc(c: u8) -> bool {
 
 hl_is_digit :: proc(c: u8) -> bool {
     return c >= '0' && c <= '9'
+}
+
+hl_is_space :: proc(c: u8) -> bool {
+    return c == ' ' || c == '\t' || c == '\r'
 }
 
 hl_word_in_list :: proc(word: []u8, list: string) -> bool {
@@ -239,6 +260,338 @@ hl_scan_number :: proc(line: []u8, i: int) -> int {
         }
     }
     return j
+}
+
+hl_ident_run :: proc(line: []u8, i: int) -> int {
+    j := i
+    for j < len(line) && (hl_is_ident_char(line[j]) || line[j] == '-' || line[j] == '.') do j += 1
+    return j
+}
+
+hl_scan_fish :: proc(def: ^Language_Def, line: []u8, out: ^[dynamic]Highlight_Token) {
+    i := 0
+    for i < len(line) {
+        c := line[i]
+        if c == '#' && (i == 0 || hl_is_space(line[i - 1]) || line[i - 1] == ';' || line[i - 1] == '|' || line[i - 1] == '&' || line[i - 1] == '(') {
+            hl_add(out, i, len(line), .Comment)
+            break
+        }
+        if c == '\'' || c == '"' {
+            j := hl_scan_quoted(line, i, c)
+            hl_add(out, i, j, .String)
+            i = j
+            continue
+        }
+        if c == '\\' && i + 1 < len(line) {
+            i += 2
+            continue
+        }
+        if c == '$' {
+            j := i
+            for j < len(line) && line[j] == '$' do j += 1
+            k := j
+            for k < len(line) && hl_is_ident_char(line[k]) do k += 1
+            if k > j {
+                if k < len(line) && line[k] == '[' {
+                    e := k + 1
+                    for e < len(line) && line[e] != ']' do e += 1
+                    if e < len(line) do k = e + 1
+                }
+                hl_add(out, i, k, .Constant)
+                i = k
+                continue
+            }
+        }
+        if hl_is_digit(c) && (i == 0 || !hl_is_ident_char(line[i - 1])) {
+            j := hl_scan_number(line, i)
+            hl_add(out, i, j, .Number)
+            i = j
+            continue
+        }
+        if hl_is_ident_start(c) {
+            j := i + 1
+            for j < len(line) && hl_is_ident_char(line[j]) do j += 1
+            word := line[i:j]
+            if hl_word_in_list(word, def.constants) {
+                hl_add(out, i, j, .Constant)
+            } else if hl_word_in_list(word, def.keywords) {
+                hl_add(out, i, j, .Keyword)
+                if string(word) == "function" {
+                    k := j
+                    for k < len(line) && hl_is_space(line[k]) do k += 1
+                    n := hl_ident_run(line, k)
+                    if n > k do hl_add(out, k, n, .Function)
+                }
+            } else if j < len(line) && line[j] == '(' {
+                hl_add(out, i, j, .Function)
+            }
+            i = j
+            continue
+        }
+        i += 1
+    }
+}
+
+hl_scan_make_tokens :: proc(line: []u8, start: int, out: ^[dynamic]Highlight_Token) {
+    i := start
+    for i < len(line) {
+        c := line[i]
+        if c == '\\' && i + 1 < len(line) {
+            i += 2
+            continue
+        }
+        if c == '#' {
+            hl_add(out, i, len(line), .Comment)
+            break
+        }
+        if c == '$' && i + 1 < len(line) {
+            n := line[i + 1]
+            if n == '(' || n == '{' {
+                close := n == '(' ? u8(')') : u8('}')
+                j := i + 2
+                depth := 1
+                for j < len(line) {
+                    if line[j] == n {
+                        depth += 1
+                    } else if line[j] == close {
+                        depth -= 1
+                        if depth == 0 {
+                            j += 1
+                            break
+                        }
+                    }
+                    j += 1
+                }
+                hl_add(out, i, j, .Constant)
+                i = j
+                continue
+            }
+            j := i + 1
+            if j < len(line) && line[j] == '$' do j += 1
+            if j < len(line) {
+                hl_add(out, i, j + 1, .Constant)
+                i = j + 1
+                continue
+            }
+        }
+        if c == '"' || c == '\'' {
+            j := hl_scan_quoted(line, i, c)
+            hl_add(out, i, j, .String)
+            i = j
+            continue
+        }
+        i += 1
+    }
+}
+
+hl_scan_makefile :: proc(line: []u8, in_block: ^bool, out: ^[dynamic]Highlight_Token) {
+    if len(line) > 0 && line[0] == '\t' {
+        shell := language_def_for_id("shell")
+        if shell != nil {
+            hl_scan_clike(shell, line, in_block, out)
+            return
+        }
+    }
+    stripped := bytes.trim_left(line, transmute([]u8)string(" \t"))
+    indent := len(line) - len(stripped)
+    if len(stripped) == 0 do return
+    if stripped[0] == '#' {
+        hl_add(out, indent, len(line), .Comment)
+        return
+    }
+    word_end := hl_ident_run(stripped, 0)
+    word := stripped[:word_end]
+    if hl_word_in_list(word, "ifeq ifneq ifdef ifndef else endif") {
+        hl_add(out, indent, indent + word_end, .Keyword)
+        hl_scan_make_tokens(line, indent + word_end, out)
+        return
+    }
+    if hl_word_in_list(word, "include -include sinclude define endef export unexport override") {
+        hl_add(out, indent, indent + word_end, .Preproc)
+        hl_scan_make_tokens(line, indent + word_end, out)
+        return
+    }
+
+    sep := -1
+    sep_is_assign := false
+    i := indent
+    for i < len(line) {
+        c := line[i]
+        if c == '\\' && i + 1 < len(line) {
+            i += 2
+            continue
+        }
+        if c == '#' do break
+        if c == '=' {
+            sep = i
+            sep_is_assign = true
+            break
+        }
+        if c == ':' {
+            sep = i
+            sep_is_assign = i + 1 < len(line) && line[i + 1] == '='
+            break
+        }
+        i += 1
+    }
+    if sep >= 0 {
+        left_end := sep
+        for left_end > indent && hl_is_space(line[left_end - 1]) do left_end -= 1
+        if sep_is_assign {
+            hl_add(out, indent, left_end, .Constant)
+            op_start := sep
+            for op_start > indent && (line[op_start - 1] == ':' || line[op_start - 1] == '+' || line[op_start - 1] == '?' || line[op_start - 1] == '!') do op_start -= 1
+            hl_add(out, op_start, sep + 1, .Keyword)
+            hl_scan_make_tokens(line, sep + 1, out)
+        } else {
+            hl_add(out, indent, left_end, .Function)
+            hl_add(out, sep, sep + 1, .Keyword)
+            hl_scan_make_tokens(line, sep + 1, out)
+        }
+        return
+    }
+    hl_scan_make_tokens(line, indent, out)
+}
+
+hl_scan_gas :: proc(line: []u8, in_block: ^bool, out: ^[dynamic]Highlight_Token) {
+    i := 0
+    if in_block^ {
+        found := false
+        for i + 1 < len(line) {
+            if line[i] == '*' && line[i + 1] == '/' {
+                i += 2
+                found = true
+                break
+            }
+            i += 1
+        }
+        if !found do i = len(line)
+        hl_add(out, 0, i, .Comment)
+        if found do in_block^ = false
+    }
+
+    statement_start := true
+    for i < len(line) {
+        c := line[i]
+        if c == ' ' || c == '\t' {
+            i += 1
+            continue
+        }
+        if c == '/' && i + 1 < len(line) && line[i + 1] == '*' {
+            start := i
+            i += 2
+            found := false
+            for i + 1 < len(line) {
+                if line[i] == '*' && line[i + 1] == '/' {
+                    i += 2
+                    found = true
+                    break
+                }
+                i += 1
+            }
+            if !found {
+                i = len(line)
+                in_block^ = true
+            }
+            hl_add(out, start, i, .Comment)
+            continue
+        }
+        if c == '/' && i + 1 < len(line) && line[i + 1] == '/' {
+            hl_add(out, i, len(line), .Comment)
+            break
+        }
+        if c == ';' {
+            i += 1
+            statement_start = true
+            continue
+        }
+        if c == '#' {
+            j := i + 1
+            for j < len(line) && (line[j] == ' ' || line[j] == '\t') do j += 1
+            w_end := j
+            for w_end < len(line) && hl_is_ident_char(line[w_end]) do w_end += 1
+            if hl_word_in_list(line[j:w_end], "define elif else endif error ifdef ifndef if include line pragma undef warning") {
+                hl_add(out, i, w_end, .Preproc)
+                i = w_end
+                statement_start = false
+                continue
+            }
+            next := i + 1 < len(line) ? line[i + 1] : u8(0)
+            if hl_is_digit(next) || next == '-' || next == '$' {
+                i += 1
+                continue
+            }
+            hl_add(out, i, len(line), .Comment)
+            break
+        }
+        if c == '@' && (i + 1 >= len(line) || hl_is_space(line[i + 1])) {
+            hl_add(out, i, len(line), .Comment)
+            break
+        }
+        if c == '"' || c == '\'' {
+            j := hl_scan_quoted(line, i, c)
+            hl_add(out, i, j, .String)
+            i = j
+            statement_start = false
+            continue
+        }
+        if c == '%' {
+            j := i + 1
+            if j < len(line) && line[j] == '%' do j += 1
+            k := j
+            for k < len(line) && hl_is_ident_char(line[k]) do k += 1
+            if k > j {
+                hl_add(out, i, k, .Type)
+                i = k
+                statement_start = false
+                continue
+            }
+        }
+        if c == '.' && i + 1 < len(line) && hl_is_ident_start(line[i + 1]) {
+            j := i + 2
+            for j < len(line) && (hl_is_ident_char(line[j]) || line[j] == '.') do j += 1
+            hl_add(out, i, j, .Preproc)
+            i = j
+            statement_start = false
+            continue
+        }
+        if hl_is_digit(c) || ((c == '$' || c == '-') && i + 1 < len(line) && hl_is_digit(line[i + 1])) {
+            start := i
+            if c == '$' || c == '-' do i += 1
+            if i + 1 < len(line) && line[i] == '0' && (line[i + 1] == 'x' || line[i + 1] == 'X' || line[i + 1] == 'b' || line[i + 1] == 'B') {
+                i += 2
+                for i < len(line) && hl_is_ident_char(line[i]) do i += 1
+            } else {
+                for i < len(line) && (hl_is_ident_char(line[i]) || line[i] == '.') do i += 1
+            }
+            hl_add(out, start, i, .Number)
+            statement_start = false
+            continue
+        }
+        if hl_is_ident_start(c) {
+            j := i + 1
+            for j < len(line) && hl_is_ident_char(line[j]) do j += 1
+            word := line[i:j]
+            k := j
+            for k < len(line) && (line[k] == ' ' || line[k] == '\t') do k += 1
+            if k < len(line) && line[k] == ':' {
+                hl_add(out, i, j, .Function)
+            } else if hl_word_in_list(word, "eax ebx ecx edx esi edi ebp esp rax rbx rcx rdx rsi rdi rbp rsp r8 r9 r10 r11 r12 r13 r14 r15 ax bx cx dx al bl cl dl ah bh ch dh si di bp sp lr pc r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 xzr wzr zero") {
+                hl_add(out, i, j, .Type)
+            } else if hl_word_in_list(word, "byte word dword qword ptr offset") {
+                hl_add(out, i, j, .Type)
+            } else if statement_start {
+                hl_add(out, i, j, .Keyword)
+            } else if k < len(line) && line[k] == '(' {
+                hl_add(out, i, j, .Function)
+            }
+            i = j
+            statement_start = false
+            continue
+        }
+        i += 1
+        statement_start = false
+    }
 }
 
 tokenize_line :: proc(lang_id: string, line: []u8, in_block: ^bool, out: ^[dynamic]Highlight_Token) {
@@ -357,6 +710,13 @@ tokenize_line :: proc(lang_id: string, line: []u8, in_block: ^bool, out: ^[dynam
         return
     case .Yaml, .Properties:
         if len(line) == 0 do return
+        if def.mode == .Properties {
+            stripped := bytes.trim_space(line)
+            if len(stripped) >= 2 && stripped[0] == '[' && stripped[len(stripped) - 1] == ']' {
+                hl_add(out, 0, len(line), .Meta)
+                return
+            }
+        }
         // comment
         i := 0
         for i < len(line) {
@@ -367,12 +727,19 @@ tokenize_line :: proc(lang_id: string, line: []u8, in_block: ^bool, out: ^[dynam
             i += 1
         }
         // key before ':' or '='
-        for k in 0 ..< len(line) {
-            if line[k] == ':' || line[k] == '=' {
-                hl_add(out, 0, k, .Keyword)
-                break
-            }
-            if line[k] == ' ' || line[k] == '\t' do break
+        k := 0
+        for k < len(line) && (line[k] == ' ' || line[k] == '\t') do k += 1
+        key_start := k
+        for k < len(line) && (hl_is_ident_char(line[k]) || line[k] == '-' || line[k] == '.') do k += 1
+        if k < len(line) && line[k] == '[' {
+            e := k + 1
+            for e < len(line) && line[e] != ']' do e += 1
+            if e < len(line) do k = e + 1
+        }
+        key_end := k
+        for k < len(line) && (line[k] == ' ' || line[k] == '\t') do k += 1
+        if key_end > key_start && k < len(line) && (line[k] == ':' || line[k] == '=') {
+            hl_add(out, key_start, key_end, .Keyword)
         }
         // strings and numbers in the remainder
         j := 0
@@ -390,6 +757,15 @@ tokenize_line :: proc(lang_id: string, line: []u8, in_block: ^bool, out: ^[dynam
             }
         }
         return
+    case .Fish:
+        hl_scan_fish(def, line, out)
+        return
+    case .Gas:
+        hl_scan_gas(line, in_block, out)
+        return
+    case .Makefile:
+        hl_scan_makefile(line, in_block, out)
+        return
     case .Batch:
         stripped := bytes.trim_left(line, transmute([]u8)string(" \t"))
         if len(stripped) >= 3 && (stripped[0] == 'r' || stripped[0] == 'R') && (stripped[1] == 'e' || stripped[1] == 'E') && (stripped[2] == 'm' || stripped[2] == 'M') {
@@ -400,10 +776,13 @@ tokenize_line :: proc(lang_id: string, line: []u8, in_block: ^bool, out: ^[dynam
             hl_add(out, 0, len(line), .Keyword)
             return
         }
-        // fallthrough generic identifier/keyword scanning
     case .CLike, .Plain:
     }
 
+    hl_scan_clike(def, line, in_block, out)
+}
+
+hl_scan_clike :: proc(def: ^Language_Def, line: []u8, in_block: ^bool, out: ^[dynamic]Highlight_Token) {
     if def.line_comment != "" && bytes.has_prefix(line, transmute([]u8)def.line_comment) {
         hl_add(out, 0, len(line), .Comment)
         return
