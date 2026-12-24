@@ -184,6 +184,7 @@ update_status :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     rp = append_bytes(rb, rp, file_display_name(g))
     if ec.text_buffer_is_dirty(&g.buf) do rp = append_lit(rb, rp, " *")
     rp = append_lit(rb, rp, "]")
+    if g.settings_invalid do rp = append_lit(rb, rp, " settings.json invalid")
     g.status_right_len = rp
     if rp < len(g.status_right_buf) do g.status_right_buf[rp] = 0
 }
@@ -1099,26 +1100,13 @@ build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool 
     cursor_seen := false
     for y := g.top_line; y < logical_lines && g.rows_len < visible_rows; y += 1 {
         line_start := g.line_starts[y]
-        line_end_raw := (y + 1 < len(g.line_starts)) ? g.line_starts[y + 1] : len(g.render_text)
-        content_end := line_end_raw
-        if content_end > line_start && g.render_text[content_end - 1] == '\n' do content_end -= 1
-        if content_end > line_start && g.render_text[content_end - 1] == '\r' do content_end -= 1
-        line := g.render_text[line_start:content_end]
+        line := line_content(g, y)
 
         line_tokens := make([dynamic]ec.Highlight_Token, context.temp_allocator)
         in_block := false
         ec.tokenize_line(g.lang_id, line, &in_block, &line_tokens)
 
-        rows_in_line := 1
-        if wrap_col > 0 && len(line) > 0 {
-            sd := ec.Slice_Doc{data = line}
-            cfg := ec.measurement_config_new(ec.doc_from_slice(&sd))
-            cfg = ec.measurement_with_tab_size(cfg, ec.text_buffer_tab_size(&g.buf))
-            cfg = ec.measurement_with_word_wrap_column(cfg, ec.Coord(wrap_col))
-            endc := ec.measurement_goto_offset(&cfg, len(line))
-            rows_in_line = int(endc.visual_pos.y) + 1
-            if rows_in_line < 1 do rows_in_line = 1
-        }
+        rows_in_line := line_visual_rows(g, y, wrap_col)
 
         for r in 0 ..< rows_in_line {
             if g.rows_len >= visible_rows do break
@@ -1148,6 +1136,27 @@ build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool 
         }
     }
     return cursor_seen
+}
+
+line_content :: proc(g: ^GUI, y: int) -> []u8 {
+    line_start := g.line_starts[y]
+    line_end_raw := (y + 1 < len(g.line_starts)) ? g.line_starts[y + 1] : len(g.render_text)
+    content_end := line_end_raw
+    if content_end > line_start && g.render_text[content_end - 1] == '\n' do content_end -= 1
+    if content_end > line_start && g.render_text[content_end - 1] == '\r' do content_end -= 1
+    return g.render_text[line_start:content_end]
+}
+
+line_visual_rows :: proc(g: ^GUI, y: int, wrap_col: int) -> int {
+    line := line_content(g, y)
+    if wrap_col <= 0 || len(line) == 0 do return 1
+    sd := ec.Slice_Doc{data = line}
+    cfg := ec.measurement_config_new(ec.doc_from_slice(&sd))
+    cfg = ec.measurement_with_tab_size(cfg, ec.text_buffer_tab_size(&g.buf))
+    cfg = ec.measurement_with_word_wrap_column(cfg, ec.Coord(wrap_col))
+    endc := ec.measurement_goto_offset(&cfg, len(line))
+    rows := int(endc.visual_pos.y) + 1
+    return max(rows, 1)
 }
 
 prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
@@ -1207,6 +1216,18 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         }
         if new_top != g.top_line {
             g.top_line = new_top
+            _ = build_rows(g, logical_lines, visible_rows, wrap_col)
+        }
+    }
+    if !g.scroll_beyond_last_line && g.rows_len < visible_rows && g.top_line > 0 {
+        deficit := visible_rows - g.rows_len
+        y := g.top_line
+        for deficit > 0 && y > 0 {
+            y -= 1
+            deficit -= line_visual_rows(g, y, wrap_col)
+        }
+        if y != g.top_line {
+            g.top_line = y
             _ = build_rows(g, logical_lines, visible_rows, wrap_col)
         }
     }
@@ -1292,6 +1313,11 @@ main :: proc() {
         os.exit(1)
     }
     g.buf = bb
+    settings, settings_ok := ec.settings_load()
+    ec.text_buffer_set_auto_indent(&g.buf, settings.auto_indent)
+    ec.text_buffer_set_trim_auto_whitespace(&g.buf, settings.trim_auto_whitespace)
+    g.scroll_beyond_last_line = settings.scroll_beyond_last_line
+    g.settings_invalid = !settings_ok
     g.wrap_enabled = true
     g.layout_dirty = true
     g.editor_cols = -1

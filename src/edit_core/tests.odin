@@ -344,6 +344,29 @@ test_highlight_new_languages :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_settings_parse :: proc(t: ^testing.T) {
+    s, ok := settings_parse(transmute([]u8)string("{\n}\n"))
+    testing.expect(t, ok && s.auto_indent && s.trim_auto_whitespace && s.scroll_beyond_last_line)
+
+    s, ok = settings_parse(transmute([]u8)string("{\n  // 注释\n  \"editor.autoIndent\": \"none\",\n  \"editor.trimAutoWhitespace\": false,\n  \"editor.scrollBeyondLastLine\": false,\n}\n"))
+    testing.expect(t, ok && !s.auto_indent && !s.trim_auto_whitespace && !s.scroll_beyond_last_line)
+
+    s, ok = settings_parse(transmute([]u8)string(`{"editor.autoIndent": "keep", "other.key": 1}`))
+    testing.expect(t, ok && s.auto_indent)
+
+    _, ok = settings_parse(transmute([]u8)string(`{"editor.autoIndent": "bogus"}`))
+    testing.expect(t, !ok)
+    _, ok = settings_parse(transmute([]u8)string(`{"editor.trimAutoWhitespace": 1}`))
+    testing.expect(t, !ok)
+    _, ok = settings_parse(transmute([]u8)string(`{"editor.scrollBeyondLastLine": "no"}`))
+    testing.expect(t, !ok)
+    _, ok = settings_parse(transmute([]u8)string(`[]`))
+    testing.expect(t, !ok)
+    _, ok = settings_parse(transmute([]u8)string(`{bad`))
+    testing.expect(t, !ok)
+}
+
+@(test)
 test_strip_newline :: proc(t: ^testing.T) {
     testing.expect(t, string(strip_newline(transmute([]u8)string("hello\n"))) == "hello")
     testing.expect(t, string(strip_newline(transmute([]u8)string("hello\r\n"))) == "hello")

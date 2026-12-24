@@ -161,6 +161,8 @@ GUI :: struct {
     margin_cols: int,
     wrap_enabled: bool,
     top_line: int,
+    scroll_beyond_last_line: bool,
+    settings_invalid: bool,
     editor_cols: int,
     find_open: bool,
     replace_open: bool,
