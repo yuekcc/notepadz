@@ -10,6 +10,7 @@
 - 编码读写：UTF-8、UTF-8 BOM、UTF-16LE/BE、UTF-32LE/BE、GB18030，保留原换行格式（LF/CRLF/CR）
 - 原生文件对话框、剪贴板、输入法候选窗跟随光标
 - 自绘标题栏与窗口控制按钮、DWM 圆角阴影、应用图标
+- 退出前提示保存未保存的更改
 - 读取 `%APPDATA%\notepadz\settings.json` 持久化设置
 
 ## 快捷键

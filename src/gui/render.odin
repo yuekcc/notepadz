@@ -203,6 +203,7 @@ GUI :: struct {
     title_prev_len: int,
     menu_open: Menu_Kind,
     about_open: bool,
+    quit_prompt_open: bool,
     mouse_x, mouse_y: f32,
     picker: Picker_Kind,
     picker_scroll: int,
@@ -497,6 +498,26 @@ about_rect :: proc "contextless" (vp: cui.CUI_Vec2) -> cui.CUI_Rect {
 about_ok_rect :: proc "contextless" (vp: cui.CUI_Vec2) -> cui.CUI_Rect {
     ar := about_rect(vp)
     return cui.CUI_Rect{ar.x + ar.w * 0.5 - 42, ar.y + ar.h - 58, 84, 28}
+}
+
+quit_dialog_rect :: proc "contextless" (vp: cui.CUI_Vec2) -> cui.CUI_Rect {
+    w := f32(420)
+    h := f32(168)
+    return cui.CUI_Rect{(vp.x - w) * 0.5, (vp.y - h) * 0.5, w, h}
+}
+
+@(private)
+QUIT_BTN_W :: f32(88)
+@(private)
+QUIT_BTN_H :: f32(28)
+@(private)
+QUIT_BTN_GAP :: f32(10)
+
+quit_btn_rect :: proc "contextless" (vp: cui.CUI_Vec2, which: int) -> cui.CUI_Rect {
+    qr := quit_dialog_rect(vp)
+    total := QUIT_BTN_W * 3 + QUIT_BTN_GAP * 2
+    x := qr.x + (qr.w - total) * 0.5 + f32(which) * (QUIT_BTN_W + QUIT_BTN_GAP)
+    return cui.CUI_Rect{x, qr.y + qr.h - QUIT_BTN_H - 16, QUIT_BTN_W, QUIT_BTN_H}
 }
 
 draw_centered_text :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, cx, y: f32, color: cui.CUI_Color, s: string) {
@@ -1029,5 +1050,33 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         fg := hover ? col.menu_sel_fg : col.menu_fg
         cui.cui_draw_rect_border(ui, ok, cui.cui_corners_all(0), bg, col.panel_border, 1)
         draw_centered_text(ui, cui.CUI_FONT_BODY, 13, ok.x + ok.w * 0.5, ok.y + 5, fg, "确定")
+    }
+
+    // quit confirm dialog
+    if g.quit_prompt_open {
+        qr := quit_dialog_rect(g.viewport)
+        qr.x += rect.x
+        qr.y += rect.y
+        cui.cui_draw_rect_border(ui, qr, cui.cui_corners_all(0), col.panel_bg, col.panel_border, 1)
+        draw_text_lit(ui, cui.CUI_FONT_BODY, 13, qr.x + 16, qr.y + 8, col.menu_fg, "退出")
+        draw_centered_text(ui, cui.CUI_FONT_MEDIUM, 14, qr.x + qr.w * 0.5, qr.y + 52, col.menu_fg, "当前文件有未保存的更改。")
+        draw_centered_text(ui, cui.CUI_FONT_BODY, 13, qr.x + qr.w * 0.5, qr.y + 78, col.secondary, "是否在退出前保存？")
+        for i in 0 ..< 3 {
+            r := quit_btn_rect(g.viewport, i)
+            r.x += rect.x
+            r.y += rect.y
+            hover := in_rect(r, g.mouse_x, g.mouse_y)
+            bg := col.menu_drop
+            fg := col.menu_fg
+            if i == 0 {
+                bg = hover ? col.accent_hover : col.menu_sel
+                fg = col.menu_sel_fg
+            } else if hover {
+                bg = col.btn_hover
+            }
+            cui.cui_draw_rect_border(ui, r, cui.cui_corners_all(0), bg, col.panel_border, 1)
+            label := i == 0 ? "保存" : i == 1 ? "不保存" : "取消"
+            draw_centered_text(ui, cui.CUI_FONT_BODY, 13, r.x + r.w * 0.5, r.y + 5, fg, label)
+        }
     }
 }

@@ -336,6 +336,37 @@ gui_do_find_action :: proc(g: ^GUI, action: int) {
     }
 }
 
+@(private)
+main_gui: ^GUI
+
+gui_request_quit :: proc(g: ^GUI) {
+    if ec.text_buffer_is_dirty(&g.buf) {
+        g.menu_open = .None
+        g.picker = .None
+        g.quit_prompt_open = true
+        return
+    }
+    cui.cui_app_quit(g.app)
+}
+
+gui_quit_save_and_exit :: proc(g: ^GUI) {
+    gui_save(g)
+    if ec.text_buffer_is_dirty(&g.buf) do return
+    g.quit_prompt_open = false
+    cui.cui_app_quit(g.app)
+}
+
+main_open_quit_prompt :: proc() -> bool {
+    g := main_gui
+    if g == nil do return false
+    if !g.quit_prompt_open && !ec.text_buffer_is_dirty(&g.buf) do return false
+    g.menu_open = .None
+    g.picker = .None
+    g.quit_prompt_open = true
+    cui.cui_request_redraw(cui.cui_app_ui(g.app))
+    return true
+}
+
 toggle_wrap :: proc(g: ^GUI) {
     g.wrap_enabled = !g.wrap_enabled
     set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
@@ -348,7 +379,7 @@ run_menu_action :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, action: Menu_Action) {
     case .Open: gui_open_dialog(g)
     case .Save: gui_save(g)
     case .SaveAs: gui_save_as(g)
-    case .Quit: cui.cui_app_quit(g.app)
+    case .Quit: gui_request_quit(g)
     case .Undo: gui_undo_redo(g, false)
     case .Redo: gui_undo_redo(g, true)
     case .Cut: gui_copy_cut(g, ui, true)
@@ -683,7 +714,7 @@ gui_move_horizontal :: proc(g: ^GUI, delta: ec.Coord, ctrl, shift: bool) {
 
 handle_titlebar_click :: proc(g: ^GUI, mx, my: f32) -> bool {
     if in_rect(title_close_rect(g.viewport.x), mx, my) {
-        cui.cui_app_quit(g.app)
+        gui_request_quit(g)
     } else if in_rect(title_max_rect(g.viewport.x), mx, my) {
         if g.maximized {
             cui.cui_app_restore(g.app)
@@ -707,6 +738,31 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     g.mouse_y = mouse.y
     mx := mouse.x
     my := mouse.y
+
+    if g.quit_prompt_open {
+        g.pending_text_len = 0
+        g.pending_scroll = 0
+        g.pending_scroll_x = 0
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
+            g.quit_prompt_open = false
+            return
+        }
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
+            gui_quit_save_and_exit(g)
+            return
+        }
+        if cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT) {
+            if in_rect(quit_btn_rect(g.viewport, 0), mx, my) {
+                gui_quit_save_and_exit(g)
+            } else if in_rect(quit_btn_rect(g.viewport, 1), mx, my) {
+                g.quit_prompt_open = false
+                cui.cui_app_quit(g.app)
+            } else if in_rect(quit_btn_rect(g.viewport, 2), mx, my) {
+                g.quit_prompt_open = false
+            }
+        }
+        return
+    }
 
     if g.about_open {
         g.pending_text_len = 0
@@ -874,7 +930,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         ec.text_buffer_set_overtype(&g.buf, !ec.text_buffer_is_overtype(&g.buf))
         set_status(g, ec.text_buffer_is_overtype(&g.buf) ? "Overtype" : "Insert")
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Q) {
-        cui.cui_app_quit(g.app)
+        gui_request_quit(g)
         return
     }
 
@@ -1457,6 +1513,8 @@ main :: proc() {
         os.exit(1)
     }
     g.app = app
+    main_gui = g
+    titlebar_close_hook = main_open_quit_prompt
     titlebar_attach(app, desc.min_width, desc.min_height)
     ui := cui.cui_app_ui(app)
     cui.cui_set_input_hook(ui, input_hook, rawptr(g))

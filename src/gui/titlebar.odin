@@ -1,5 +1,6 @@
 package main
 
+import "base:runtime"
 import "core:sys/windows"
 import cui "../cui"
 
@@ -11,6 +12,8 @@ title_old_proc: windows.WNDPROC
 
 @(private)
 title_min_w, title_min_h: i32
+
+titlebar_close_hook: proc() -> bool
 
 titlebar_scale :: proc "contextless" (hwnd: windows.HWND) -> f32 {
     dpi := windows.GetDpiForWindow(hwnd)
@@ -105,6 +108,12 @@ titlebar_wndproc :: proc "system" (hwnd: windows.HWND, msg: windows.UINT, wp: wi
         return 0
     } else if msg == windows.WM_NCACTIVATE {
         return 1
+    } else if msg == windows.WM_CLOSE {
+        if titlebar_close_hook != nil {
+            context = runtime.default_context()
+            if titlebar_close_hook() do return 0
+        }
+        return windows.CallWindowProcW(title_old_proc, hwnd, msg, wp, lp)
     } else if msg == windows.WM_IME_STARTCOMPOSITION {
         res := windows.CallWindowProcW(title_old_proc, hwnd, msg, wp, lp)
         ime_place()
