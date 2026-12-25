@@ -1,6 +1,6 @@
 # notepadz
 
-面向 Windows 的轻量文本编辑器。编辑核心用 Odin 实现并移植自微软 Edit（v2.1.0）的 Rust 核心，界面使用 CUI 1.5 与自绘编辑区。
+面向 Windows 的轻量文本编辑器。编辑核心用 Odin 实现并移植自微软 Edit（v2.1.0）的 Rust 核心，界面使用 CUI 1.6 与自绘编辑区。
 
 ## 功能
 
@@ -51,7 +51,7 @@
 - `src/bench/`：轨迹回放基准
 - `tools/lsh-gen/`：LSH 编译器，生成 `src/highlight/definitions.odin`
 - `tools/unicode-gen/`：Unicode 表生成工具
-- `third_party/cui/`：CUI 1.5 源码；`third_party/lsh/definitions/`：30 个语言定义
+- `third_party/cui/`：CUI 1.6 源码；`third_party/lsh/definitions/`：30 个语言定义
 - `ref_driver/`：Rust 参照驱动（依赖原版 Edit crate）
 - `testdata/`：UCD 数据、UAX #29 官方测试、高亮语料与 golden 输出、基准文件
 - `docs/report.md`：迁移报告与实测数据

@@ -1,6 +1,6 @@
 # Edit → Odin / CUI 迁移报告
 
-目标：把微软 Edit（Rust，`Z:/playground/edit`）的编辑核心迁到 Odin，并用 CUI 1.5（C99，`third_party/cui`）写 GUI。核心库不依赖界面；GUI 用 CUI 应用层和绘制原语。
+目标：把微软 Edit（Rust，`Z:/playground/edit`）的编辑核心迁到 Odin，并用 CUI 1.6（C99，`third_party/cui`）写 GUI。核心库不依赖界面；GUI 用 CUI 应用层和绘制原语。
 
 ## 目录
 
