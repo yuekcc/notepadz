@@ -14,6 +14,7 @@ jobs=${JOBS:-8}
 sources=(
     src/cui_actions.c
     src/cui_ai.c
+    src/cui_bidi.c
     src/cui_canvas.c
     src/cui_charts.c
     src/cui_chrome.c
@@ -55,6 +56,7 @@ sources=(
     src/cui_pickers.c
     src/cui_planning.c
     src/cui_regex.c
+    src/cui_shape.c
     src/cui_social.c
     src/cui_strings.c
     src/cui_terminal.c
@@ -71,6 +73,7 @@ sources=(
     src/platform/cui_app.c
     src/platform/cui_app_win32.c
     src/platform/cui_dialogs.c
+    src/platform/cui_win32_composition.c
     src/render/cui_render_gl.c
     src/render/cui_render_sw.c
 )

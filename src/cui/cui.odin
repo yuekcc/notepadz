@@ -91,6 +91,9 @@ CUI_App_Desc :: struct {
     follow_system_theme: bool,
     app_id: cstring,
     placement: ^CUI_Window_Placement,
+    custom_title_bar: bool,
+    load_system_cjk: bool,
+    fullscreen: bool,
 }
 
 CUI_Paint_Fn :: #type proc "c" (ui: ^CUI_Ctx, rect: CUI_Rect, user: rawptr)

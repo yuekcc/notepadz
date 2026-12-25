@@ -65,7 +65,7 @@ package cui
 #assert(offset_of(CUI_Input_Event, focused) == 37)
 #assert(offset_of(CUI_Input_Event, text) == 40)
 
-#assert(size_of(CUI_App_Desc) == 64)
+#assert(size_of(CUI_App_Desc) == 72)
 #assert(offset_of(CUI_App_Desc, title) == 0)
 #assert(offset_of(CUI_App_Desc, width) == 8)
 #assert(offset_of(CUI_App_Desc, height) == 12)
@@ -81,6 +81,9 @@ package cui
 #assert(offset_of(CUI_App_Desc, follow_system_theme) == 40)
 #assert(offset_of(CUI_App_Desc, app_id) == 48)
 #assert(offset_of(CUI_App_Desc, placement) == 56)
+#assert(offset_of(CUI_App_Desc, custom_title_bar) == 64)
+#assert(offset_of(CUI_App_Desc, load_system_cjk) == 65)
+#assert(offset_of(CUI_App_Desc, fullscreen) == 66)
 
 #assert(size_of(CUI_Text_Metrics) == 20)
 #assert(offset_of(CUI_Text_Metrics, width) == 0)
