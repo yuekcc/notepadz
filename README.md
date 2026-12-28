@@ -62,9 +62,10 @@
 
 ```sh
 ./build.sh
+./build.sh --release
 ```
 
-脚本先构建 `build/cui_clang/libcui.a`（`build/build_cui_clang.sh`），再用 `odin build -build-mode:obj` 生成目标文件并由 clang 链接为 `build/notepadz.exe`。`ODIN` 环境变量可覆盖 Odin 可执行文件，`OUT` 可覆盖输出路径。
+脚本先构建 `build/cui_clang/libcui.a`（`build/build_cui_clang.sh`），再用 `odin build -build-mode:obj` 生成目标文件并由 clang 链接为 `build/notepadz.exe`。默认不传优化选项，传入 `--release` 时使用 `-o:speed`。`ODIN` 环境变量可覆盖 Odin 可执行文件，`OUT` 可覆盖输出路径。
 
 字体默认使用 Maple Mono Normal NL NF CN，找不到时回退到等线（Deng.ttf）。
 

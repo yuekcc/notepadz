@@ -141,7 +141,7 @@ GUI 只为可见逻辑行取高亮：每帧用新的 `Highlighter` 配合 `Highl
 ./build.sh
 ```
 
-脚本会先通过 `build/build_cui_clang.sh` 构建缺失的 `build/cui_clang/libcui.a`，再用 `odin build -build-mode:obj` 生成目标文件并由 clang 链接为 `build/notepadz.exe`（`-subsystem:windows`，运行时不显示控制台窗口）。
+脚本会先通过 `build/build_cui_clang.sh` 构建缺失的 `build/cui_clang/libcui.a`，再用 `odin build -build-mode:obj` 生成目标文件并由 clang 链接为 `build/notepadz.exe`（`-subsystem:windows`，运行时不显示控制台窗口）；传入 `--release` 时才添加 `-o:speed`。
 
 图标由 `src/notepad.ico` 提供，`src/notepad.rc` 以资源 ID 1 引用它，`build.sh` 用 `windres` 编译成 `build/notepad_icon.o` 一起链接进 exe；CUI 在创建窗口时加载该资源作为窗口与任务栏图标。
 

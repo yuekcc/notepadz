@@ -10,6 +10,14 @@ tool_dir=$(dirname "$clang")
 ld_path=$tool_dir/ld.exe
 out=${OUT:-build/notepadz.exe}
 
+release=0
+for arg in "$@"; do
+    case "$arg" in
+        --release) release=1 ;;
+        *) echo "unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
 mkdir -p "$(dirname "$out")"
 
 if [[ ! -f build/cui_clang/libcui.a ]] || [[ -n "$(find third_party/cui -newer build/cui_clang/libcui.a -print -quit)" ]]; then
@@ -20,11 +28,12 @@ fi
 "$tool_dir/windres" src/notepad.rc -O coff -o build/notepad_icon.o
 "$clang" -O2 -std=gnu99 -I third_party/cui/include -I third_party/cui/src -c src/cui/cui_shim.c -o build/cui_shim.o
 
-"$odin_bin" build src/gui \
-    -build-mode:obj \
-    -out:build/gui.obj \
-    -o:speed \
-    -subsystem:windows
+odin_args=(build src/gui -build-mode:obj -out:build/gui.obj)
+if [[ $release == 1 ]]; then
+    odin_args+=(-o:speed)
+fi
+odin_args+=(-subsystem:windows)
+"$odin_bin" "${odin_args[@]}"
 
 "$clang" -municode -mwindows \
     build/gui.obj build/cui_clang/libcui.a build/win_shim.o build/cui_shim.o build/notepad_icon.o \
