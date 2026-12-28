@@ -1502,7 +1502,7 @@ main :: proc() {
         min_height = 320,
         theme = cui.CUI_THEME_DARK,
         accent = cui.CUI_ACCENT_BLUE,
-        hidden = hidden,
+        hidden = true,
         continuous = selftest || bench,
         no_vsync = selftest || bench,
         renderer = (selftest || bench) ? cui.CUI_RENDERER_SOFTWARE : cui.CUI_RENDERER_AUTO,
@@ -1529,10 +1529,18 @@ main :: proc() {
     total_frames := 0
     cpu0: f64 = 0
     wall0 := time.tick_now()
+    show_pending := !hidden
 
     for cui.cui_app_frame(app) {
         free_all(context.temp_allocator)
         ui = cui.cui_app_ui(app)
+
+        if show_pending && frame >= 1 {
+            show_pending = false
+            if raw := cui.cui_app_native_window(app); raw != nil {
+                windows.ShowWindow(windows.HWND(raw), windows.SW_SHOWDEFAULT)
+            }
+        }
 
         if selftest {
             switch frame {
