@@ -419,3 +419,119 @@ test_highlight_corpus_golden :: proc(t: ^testing.T) {
         highlighter_destroy(&h)
     }
 }
+
+Chunked_Test_Doc :: struct {
+    data: []u8,
+    chunk_size: int,
+}
+
+chunked_read_fwd :: proc(ctx: rawptr, off: int) -> []u8 {
+    d := cast(^Chunked_Test_Doc)ctx
+    if off >= len(d.data) do return nil
+    end := min(len(d.data), off + d.chunk_size)
+    return d.data[off:end]
+}
+
+@(test)
+test_long_line_cross_chunk_offset_alignment :: proc(t: ^testing.T) {
+    data := make([dynamic]u8)
+    defer delete(data)
+    // 80 KB 单行（远超 MAX_LINE_LEN=32768），后接正常 Rust 代码行
+    for i in 0 ..< 80 * 1024 do append(&data, 'a')
+    append(&data, '\n')
+    append(&data, ..transmute([]u8)string("let alpha = 1;\n/* multi\nline */ let beta = 2;\n"))
+
+    td_full := Test_Doc{data = data[:]}
+    doc_full := Doc{ctx = rawptr(&td_full), read_forward = test_read_fwd}
+    lang, _ := language_for_id("rust")
+
+    chunk_sizes := []int{37, 16384, 40000, 90000}
+    for cs in chunk_sizes {
+        td := Chunked_Test_Doc{data = data[:], chunk_size = cs}
+        doc := Doc{ctx = rawptr(&td), read_forward = chunked_read_fwd}
+
+        h_full: Highlighter
+        highlighter_init(&h_full, doc_full, lang.entrypoint)
+        h_chunk: Highlighter
+        highlighter_init(&h_chunk, doc, lang.entrypoint)
+
+        s_full := make([dynamic]Highlight_Span, context.temp_allocator)
+        s_chunk := make([dynamic]Highlight_Span, context.temp_allocator)
+
+        for line in 0 ..< 4 {
+            highlighter_parse_next_line(&h_full, &s_full)
+            highlighter_parse_next_line(&h_chunk, &s_chunk)
+            testing.expectf(t, h_full.offset == h_chunk.offset, "cs %d line %d offset got %d want %d", cs, line, h_chunk.offset, h_full.offset)
+            testing.expectf(t, h_full.logical_pos_y == h_chunk.logical_pos_y, "cs %d line %d logical y mismatch", cs, line)
+            testing.expectf(t, spans_equal(s_chunk[:], s_full[:]), "cs %d line %d spans differ", cs, line)
+        }
+        highlighter_destroy(&h_full)
+        highlighter_destroy(&h_chunk)
+    }
+}
+
+@(test)
+test_cache_budget_replay_and_compaction :: proc(t: ^testing.T) {
+    data := make([dynamic]u8)
+    defer delete(data)
+    total_lines := 20000
+    for i in 0 ..< total_lines {
+        if i % 97 == 10 {
+            append(&data, ..transmute([]u8)string("/* start comment\n"))
+        } else if i % 97 == 23 {
+            append(&data, ..transmute([]u8)string("end */ let v = 7;\n"))
+        } else {
+            append(&data, ..transmute([]u8)string("let x = 42; // line\n"))
+        }
+    }
+    td := Test_Doc{data = data[:]}
+    doc := Doc{ctx = rawptr(&td), read_forward = test_read_fwd}
+    lang, _ := language_for_id("rust")
+
+    cache := cache_new()
+    defer cache_destroy(&cache)
+    h: Highlighter
+    highlighter_init(&h, doc, lang.entrypoint)
+    defer highlighter_destroy(&h)
+
+    first_spans := make([dynamic]Highlight_Span, context.temp_allocator)
+    p0, _ := cache_parse_line_budget(&cache, &h, 5000, &first_spans, 300)
+    testing.expect(t, !p0)
+    testing.expectf(t, h.logical_pos_y == 300, "first budget step reached line %d want 300", h.logical_pos_y)
+
+    targets := []int{15000, 300, 19990, 5000}
+    for target in targets {
+        spans := make([dynamic]Highlight_Span, context.temp_allocator)
+        budget := 300
+        frames := 0
+        for {
+            parsed, _ := cache_parse_line_budget(&cache, &h, target, &spans, budget)
+            frames += 1
+            testing.expectf(t, frames < 5000, "budgeted replay did not converge for target %d", target)
+            if !parsed do continue
+
+            want := fresh_line_spans(doc, lang.entrypoint, target)
+            testing.expectf(t, spans_equal(spans[:], want), "budgeted spans mismatch for target %d", target)
+            break
+        }
+    }
+
+    // 直接测试检查点抽稀压缩的有序性与所有权释放
+    big_cache := cache_new()
+    defer cache_destroy(&big_cache)
+    for i in 0 ..< MAX_CHECKPOINTS + 37 {
+        st := Highlighter_State{offset = i * 1024, logical_pos_y = i * 1024}
+        st.state.stack = make([]u32, 2)
+        st.state.stack[0] = u32(i)
+        append(&big_cache.checkpoints, st)
+    }
+    cache_compact_checkpoints(&big_cache)
+    testing.expect(t, len(big_cache.checkpoints) <= MAX_CHECKPOINTS)
+    testing.expect(t, big_cache.checkpoints[0].logical_pos_y == 0)
+    for i in 1 ..< len(big_cache.checkpoints) {
+        testing.expect(t, big_cache.checkpoints[i].logical_pos_y > big_cache.checkpoints[i - 1].logical_pos_y)
+    }
+    ci := cache_find_checkpoint(&big_cache, 50 * 1024)
+    testing.expect(t, ci >= 0 && big_cache.checkpoints[ci].logical_pos_y <= 50 * 1024)
+    testing.expect(t, big_cache.checkpoints[ci].state.stack[0] == u32(big_cache.checkpoints[ci].logical_pos_y / 1024))
+}
