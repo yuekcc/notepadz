@@ -94,6 +94,10 @@ ime_place :: proc "contextless" () {
 
 @(private)
 ime_caret_rect :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) -> (x, y, w, h: f32, ok: bool) {
+    if g.quick.mode != .None {
+        qx, qy, qw, qh, qok := quick_caret_rect(g, ui)
+        return qx, qy, qw, qh, qok
+    }
     if g.focus_field == 0 {
         for ri in 0 ..< g.rows_len {
             row := &g.rows[ri]

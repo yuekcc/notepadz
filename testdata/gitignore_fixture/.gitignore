@@ -1,0 +1,6 @@
+build/*
+!build/keep.sh
+*.log
+/root_only.txt
+nested/secret/
+**/temp/*.tmp

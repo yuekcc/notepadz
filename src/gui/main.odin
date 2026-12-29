@@ -164,6 +164,7 @@ update_status :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     pos = int_bytes(buf, pos, int(cur.y) + 1)
     pos = append_lit(buf, pos, ":")
     pos = int_bytes(buf, pos, int(cur.x) + 1)
+    if g.read_only do pos = append_lit(buf, pos, " [只读]")
     g.status_len = pos
     if pos < len(g.status_buf) do g.status_buf[pos] = 0
 
@@ -279,6 +280,9 @@ poll_open_job :: proc(g: ^GUI) -> bool {
         hl.cache_clear(&g.hl_cache)
         hl.highlighter_reset(&g.hl_state)
         g.hl_lang_index = -2
+        g.read_only = false
+        if len(g.project_root) == 0 do quick_invalidate_index(g)
+        add_recent_file(g, job.path)
         set_status_fmt(g, "Opened %s", job.path)
     } else {
         cancelled := sync.atomic_load_explicit(&job.cancel, .Acquire) != 0
@@ -340,6 +344,9 @@ gui_open_path :: proc(g: ^GUI, path: string) -> bool {
     hl.cache_clear(&g.hl_cache)
     hl.highlighter_reset(&g.hl_state)
     g.hl_lang_index = -2
+    g.read_only = false
+    if len(g.project_root) == 0 do quick_invalidate_index(g)
+    add_recent_file(g, path)
     set_status_fmt(g, "Opened %s", path)
     return true
 }
@@ -353,6 +360,8 @@ gui_save_path :: proc(g: ^GUI, path: string) -> bool {
     append(&g.filename, ..transmute([]u8)path)
     g.has_file = true
     if g.lang_auto do g.lang_id = hl.language_id_for_path(path)
+    if len(g.project_root) == 0 do quick_invalidate_index(g)
+    add_recent_file(g, path)
     set_status_fmt(g, "Saved %s", path)
     return true
 }
@@ -381,6 +390,8 @@ gui_new_file :: proc(g: ^GUI) {
     g.find_open = false
     g.replace_open = false
     g.focus_field = 0
+    g.read_only = false
+    if len(g.project_root) == 0 do quick_invalidate_index(g)
     set_status(g, "New file")
 }
 
@@ -425,6 +436,10 @@ gui_find_next :: proc(g: ^GUI) {
 
 gui_replace_one :: proc(g: ^GUI) {
     if len(g.pattern) == 0 do return
+    if g.read_only {
+        set_status(g, "Read-only")
+        return
+    }
     if ec.text_buffer_find_and_replace(&g.buf, string(g.pattern[:]), g.opts, g.replacement[:]) {
         set_status(g, "Replaced")
     } else {
@@ -434,6 +449,10 @@ gui_replace_one :: proc(g: ^GUI) {
 
 gui_replace_all :: proc(g: ^GUI) {
     if len(g.pattern) == 0 do return
+    if g.read_only {
+        set_status(g, "Read-only")
+        return
+    }
     if ec.text_buffer_find_and_replace_all(&g.buf, string(g.pattern[:]), g.opts, g.replacement[:]) {
         set_status(g, "Replaced all")
     } else {
@@ -523,39 +542,6 @@ toggle_wrap :: proc(g: ^GUI) {
     set_status(g, g.wrap_enabled ? "Wrap on" : "Wrap off")
 }
 
-run_menu_action :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, action: Menu_Action) {
-    switch action {
-    case .None:
-    case .New: gui_new_file(g)
-    case .Open: gui_open_dialog(g)
-    case .Save: gui_save(g)
-    case .SaveAs: gui_save_as(g)
-    case .Quit: gui_request_quit(g)
-    case .Undo: gui_undo_redo(g, false)
-    case .Redo: gui_undo_redo(g, true)
-    case .Cut: gui_copy_cut(g, ui, true)
-    case .Copy: gui_copy_cut(g, ui, false)
-    case .Paste: gui_paste(g, ui)
-    case .Find:
-        g.find_open = true
-        g.replace_open = false
-        g.focus_field = 1
-        set_status(g, "Find")
-    case .Replace:
-        g.find_open = true
-        g.replace_open = true
-        g.focus_field = 1
-        set_status(g, "Replace")
-    case .SelectAll:
-        ec.text_buffer_select_all(&g.buf)
-        set_status(g, "Selected all")
-    case .ToggleWrap: toggle_wrap(g)
-    case .About:
-        g.menu_open = .None
-        g.about_open = true
-    }
-}
-
 picker_selected_language :: proc(g: ^GUI) -> int {
     if g.lang_auto do return 0
     if g.lang_id == "" do return 1
@@ -603,10 +589,19 @@ apply_picker_item :: proc(g: ^GUI, index: int) {
             g.lang_id = hl.LANGUAGES[index - 2].id
         }
     case .LineEnding:
-        ec.text_buffer_set_crlf(&g.buf, index == 1)
+        ec.text_buffer_normalize_newlines(&g.buf, index == 1)
     case .Encoding:
         if index >= 0 && index < len(ENCODING_NAMES) {
-            ec.text_buffer_set_encoding(&g.buf, ENCODING_NAMES[index])
+            enc := ENCODING_NAMES[index]
+            switch g.encoding_action {
+            case .Set:
+                ec.text_buffer_set_encoding(&g.buf, enc)
+            case .Reopen:
+                _ = gui_reopen_with_encoding(g, enc)
+            case .Save:
+                ec.text_buffer_set_encoding(&g.buf, enc)
+                gui_save(g)
+            }
         }
     case .Indent:
     case .None:
@@ -837,6 +832,7 @@ process_pending_text :: proc(g: ^GUI) {
         append(&g.replacement, ..filtered[:])
         return
     }
+    if g.read_only || g.open_job != nil do return
     ec.text_buffer_write_canon(&g.buf, filtered[:])
 }
 
@@ -879,6 +875,10 @@ handle_titlebar_click :: proc(g: ^GUI, mx, my: f32) -> bool {
 handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     poll_open_job(g)
     if g.open_job != nil do cui.cui_request_redraw(ui)
+    if quick_poll_index_job(g) {
+        cui.cui_request_redraw(ui)
+    }
+    if g.index_job != nil do cui.cui_request_redraw(ui)
 
     // viewport and mouse wheel
     g.viewport = cui.cui_viewport_size(ui)
@@ -928,6 +928,10 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
 
     clicked := cui.cui_mouse_clicked(ui, cui.CUI_MOUSE_LEFT)
     g.maximized = cui.cui_app_window_state(g.app) == cui.CUI_WINDOW_MAXIMIZED
+    if g.quick.mode != .None {
+        _ = quick_handle_input(g, ui, mx, my, clicked)
+        return
+    }
     title_handled := false
     if clicked && my < TITLE_H {
         title_handled = handle_titlebar_click(g, mx, my)
@@ -982,8 +986,10 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
                 menu := g.menu_open
                 g.menu_open = .None
                 if item_idx >= 0 {
-                    items := menu_items(menu)
-                    run_menu_action(g, ui, items[item_idx].action)
+                    mg := Menu_Group(u8(menu))
+                    if cmd := menu_command_at(mg, item_idx); cmd != nil {
+                        _ = run_command(g, ui, cmd)
+                    }
                 }
                 handled_click = true
                 g.dragging = false
@@ -1034,62 +1040,26 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         return
     }
 
-    if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Q) {
-        gui_request_quit(g)
-        return
-    }
     if g.open_job != nil {
         if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
             sync.atomic_store_explicit(&g.open_job.cancel, 1, .Release)
+        } else {
+            for &cmd in ALL_COMMANDS {
+                if cmd.id != .Quit do continue
+                if shortcut_matches(ui, cmd.shortcut) {
+                    cmd.run(g, ui)
+                    break
+                }
+            }
         }
         g.pending_text_len = 0
         return
     }
 
-    // keyboard shortcuts
-    if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY | cui.CUI_MOD_SHIFT, cui.CUI_KEY_S) {
-        gui_save_as(g)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_S) {
-        gui_save(g)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_N) {
-        gui_new_file(g)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_O) {
-        gui_open_dialog(g)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_F) {
-        g.find_open = true
-        g.replace_open = false
-        g.focus_field = 1
-        set_status(g, "Find")
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_R) {
-        g.find_open = true
-        g.replace_open = true
-        g.focus_field = 1
-        set_status(g, "Replace")
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_H) {
-        g.find_open = true
-        g.replace_open = true
-        g.focus_field = 1
-        set_status(g, "Replace")
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY | cui.CUI_MOD_SHIFT, cui.CUI_KEY_Z) {
-        gui_undo_redo(g, true)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Z) {
-        gui_undo_redo(g, false)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Y) {
-        gui_undo_redo(g, true)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_A) {
-        ec.text_buffer_select_all(&g.buf)
-        set_status(g, "Selected all")
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_C) {
-        gui_copy_cut(g, ui, false)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_X) {
-        gui_copy_cut(g, ui, true)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_V) {
-        gui_paste(g, ui)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_W) || cui.cui_shortcut(ui, cui.CUI_MOD_ALT, cui.CUI_KEY_Z) {
-        toggle_wrap(g)
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_T) {
-        ec.text_buffer_set_overtype(&g.buf, !ec.text_buffer_is_overtype(&g.buf))
-        set_status(g, ec.text_buffer_is_overtype(&g.buf) ? "Overtype" : "Insert")
+    // keyboard shortcuts come from the single command registry
+    if dispatch_shortcut_commands(g, ui) {
+        g.pending_text_len = 0
+        return
     }
 
     // find field keys
@@ -1208,20 +1178,15 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         }
         g.top_line = max(int(ny) - page / 2, 0)
     }
-    if cui.cui_key_pressed(ui, cui.CUI_KEY_BACKSPACE) {
-        ec.text_buffer_backspace_with_auto_unindent(&g.buf, ctrl ? .Word : .Grapheme)
-    }
-    if cui.cui_key_pressed(ui, cui.CUI_KEY_DELETE) {
-        ec.text_buffer_delete(&g.buf, ctrl ? .Word : .Grapheme, 1)
-    }
-    if cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
-        ec.text_buffer_write_canon(&g.buf, transmute([]u8)string("\n"))
-    }
-    if cui.cui_key_pressed(ui, cui.CUI_KEY_TAB) {
-        if shift {
-            ec.text_buffer_indent_change(&g.buf, -1)
-        } else {
-            ec.text_buffer_indent_change(&g.buf, 1)
+    if !g.read_only {
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_BACKSPACE) {
+            ec.text_buffer_backspace_with_auto_unindent(&g.buf, ctrl ? .Word : .Grapheme)
+        }
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_DELETE) {
+            ec.text_buffer_delete(&g.buf, ctrl ? .Word : .Grapheme, 1)
+        }
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
+            ec.text_buffer_write_canon(&g.buf, transmute([]u8)string("\n"))
         }
     }
 }
@@ -1578,6 +1543,12 @@ gui_destroy :: proc(g: ^GUI) {
     delete(g.filename)
     delete(g.pattern)
     delete(g.replacement)
+    delete(g.project_root)
+    for r in g.recent_files do delete(r)
+    delete(g.recent_files)
+    delete(g.quick.query)
+    delete(g.quick.results)
+    quick_invalidate_index(g)
     hl.cache_destroy(&g.hl_cache)
     hl.highlighter_destroy(&g.hl_state)
     ec.text_buffer_destroy(&g.buf)
@@ -1586,8 +1557,13 @@ gui_destroy :: proc(g: ^GUI) {
 
 main :: proc() {
     selftest := false
+    selftest_quick := false
+    selftest_quick_file := false
     bench := false
+    bench_palette := false
+    bench_palette_files := false
     hidden := false
+    cli_project_root := ""
     bench_frames := 60
     file_path := ""
     args := os.args[1:]
@@ -1596,6 +1572,20 @@ main :: proc() {
         a := args[i]
         if a == "--selftest" {
             selftest = true
+            hidden = true
+            if i + 1 < len(args) {
+                file_path = args[i + 1]
+                i += 1
+            }
+        } else if a == "--selftest-quick" {
+            selftest_quick = true
+            hidden = true
+            if i + 1 < len(args) {
+                file_path = args[i + 1]
+                i += 1
+            }
+        } else if a == "--selftest-quick-file" {
+            selftest_quick_file = true
             hidden = true
             if i + 1 < len(args) {
                 file_path = args[i + 1]
@@ -1610,6 +1600,23 @@ main :: proc() {
             }
             if i + 1 < len(args) {
                 file_path = args[i + 1]
+                i += 1
+            }
+        } else if a == "--bench-palette" || a == "--bench-palette-files" {
+            bench_palette = true
+            bench_palette_files = a == "--bench-palette-files"
+            hidden = true
+            if i + 1 < len(args) {
+                bench_frames, _ = strconv.parse_int(args[i + 1])
+                i += 1
+            }
+            if i + 1 < len(args) {
+                file_path = args[i + 1]
+                i += 1
+            }
+        } else if a == "--root" {
+            if i + 1 < len(args) {
+                cli_project_root = args[i + 1]
                 i += 1
             }
         } else if a == "--hidden" {
@@ -1650,6 +1657,11 @@ main :: proc() {
     g.filename = make([dynamic]u8)
     g.pattern = make([dynamic]u8)
     g.replacement = make([dynamic]u8)
+    g.project_root = make([dynamic]u8)
+    g.recent_files = make([dynamic]string)
+    g.quick.query = make([dynamic]u8)
+    g.quick.results = make([dynamic]Quick_Result)
+    g.encoding_action = .Set
     g.opts = ec.Search_Options{}
     g.lang_auto = true
     ec.text_buffer_set_indent_with_tabs(&g.buf, false)
@@ -1666,9 +1678,9 @@ main :: proc() {
         theme = cui.CUI_THEME_DARK,
         accent = cui.CUI_ACCENT_BLUE,
         hidden = true,
-        continuous = selftest || bench,
-        no_vsync = selftest || bench,
-        renderer = (selftest || bench) ? cui.CUI_RENDERER_SOFTWARE : cui.CUI_RENDERER_AUTO,
+        continuous = selftest || selftest_quick || selftest_quick_file || bench || bench_palette,
+        no_vsync = selftest || selftest_quick || selftest_quick_file || bench || bench_palette,
+        renderer = (selftest || selftest_quick || selftest_quick_file || bench || bench_palette) ? cui.CUI_RENDERER_SOFTWARE : cui.CUI_RENDERER_AUTO,
     }
     app := cui.cui_app_create(&desc)
     if app == nil {
@@ -1683,6 +1695,9 @@ main :: proc() {
     cui.cui_set_input_hook(ui, input_hook, rawptr(g))
     configure_font(ui)
 
+    if len(cli_project_root) > 0 {
+        append(&g.project_root, ..transmute([]u8)cli_project_root)
+    }
     if file_path != "" {
         _ = gui_open_path(g, file_path)
     }
@@ -1691,6 +1706,14 @@ main :: proc() {
     warm := 0
     total_frames := 0
     cpu0: f64 = 0
+    prev_cpu: f64 = 0
+    max_frame_cpu: f64 = 0
+    input_cpu: f64 = 0
+    input_count: int = 0
+    work_sum: f64 = 0
+    work_max: f64 = 0
+    input_work_sum: f64 = 0
+    input_work_count: int = 0
     wall0 := time.tick_now()
     show_pending := !hidden
 
@@ -1746,6 +1769,118 @@ main :: proc() {
             }
         }
 
+        if selftest_quick {
+            switch frame {
+            case 3:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 4:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 6:
+                cui.cui_input_text(ui, "升序")
+            case 8:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 9:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 11:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 12:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 14:
+                cui.cui_input_text(ui, "重复行")
+            case 16:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 17:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 19:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 20:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 22:
+                cui.cui_input_text(ui, "大写")
+            case 24:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 25:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 27:
+                cui.cui_input_key(ui, cui.CUI_KEY_G, true, cui.CUI_MOD_CTRL)
+            case 28:
+                cui.cui_input_key(ui, cui.CUI_KEY_G, false, 0)
+            case 30:
+                cui.cui_input_text(ui, "2")
+            case 32:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 33:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 35:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 36:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 38:
+                cui.cui_input_text(ui, "只读")
+            case 40:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 41:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 43:
+                cui.cui_input_text(ui, "X")
+            case 45:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 46:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 48:
+                cui.cui_input_text(ui, "只读")
+            case 50:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 51:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 53:
+                cui.cui_input_key(ui, cui.CUI_KEY_S, true, cui.CUI_MOD_CTRL)
+            case 54:
+                cui.cui_input_key(ui, cui.CUI_KEY_S, false, 0)
+            case 58:
+                cui.cui_app_quit(app)
+            }
+        }
+
+        if selftest_quick_file {
+            switch frame {
+            case 3:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL)
+            case 4:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 6:
+                cui.cui_input_text(ui, "beta")
+            case 8:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 9:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 14:
+                cui.cui_app_quit(app)
+            }
+        }
+
+        if bench_palette {
+            if bench_palette_files {
+                switch frame {
+                case 8: cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL)
+                case 9: cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+                case 11: cui.cui_input_text(ui, "m")
+                case 13: cui.cui_input_text(ui, "a")
+                case 15: cui.cui_input_text(ui, "i")
+                case 17: cui.cui_input_text(ui, "n")
+                }
+            } else {
+                switch frame {
+                case 8: cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+                case 9: cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+                case 11: cui.cui_input_text(ui, "a")
+                case 13: cui.cui_input_text(ui, "b")
+                case 15: cui.cui_input_text(ui, "c")
+                }
+            }
+        }
+
+        work_t0 := time.tick_now()
         handle_gui(g, ui)
         prepare_rows(g, ui)
         ime_update(g, ui)
@@ -1753,8 +1888,9 @@ main :: proc() {
         vp := g.viewport
         opts := cui.CUI_Canvas_Opts{}
         _ = cui.cui_canvas_ex(ui, "edit_ui", cui.CUI_Size{kind = .FIXED, value = vp.x}, cui.CUI_Size{kind = .FIXED, value = vp.y}, paint_ui, &g, size_of(rawptr), &opts)
+        frame_work_ms := time.duration_milliseconds(time.tick_diff(work_t0, time.tick_now()))
 
-        if bench {
+        if bench || bench_palette {
             if g.open_job != nil {
                 warm = 0
                 cui.cui_request_redraw(ui)
@@ -1762,14 +1898,40 @@ main :: proc() {
                 warm += 1
                 if warm == 4 {
                     cpu0 = process_cpu_ms()
+                    prev_cpu = cpu0
                     wall0 = time.tick_now()
                 } else if warm > 4 {
                     total_frames += 1
+                    cnow := process_cpu_ms()
+                    fdelta := cnow - prev_cpu
+                    prev_cpu = cnow
+                    if fdelta > max_frame_cpu do max_frame_cpu = fdelta
+                    if frame >= 8 && frame <= 20 {
+                        input_cpu += fdelta
+                        input_count += 1
+                    }
+                    work_sum += frame_work_ms
+                    if frame_work_ms > work_max do work_max = frame_work_ms
+                    if frame >= 8 && frame <= 20 {
+                        input_work_sum += frame_work_ms
+                        input_work_count += 1
+                    }
                     if total_frames >= bench_frames {
                         cpu1 := process_cpu_ms()
                         wall_ms := time.duration_milliseconds(time.tick_diff(wall0, time.tick_now()))
                         ws, peak := process_memory()
-                        fmt.printfln("bench frames=%d cpu_ms_per_frame=%.4f wall_ms_per_frame=%.4f working_set_mb=%.2f peak_working_set_mb=%.2f", total_frames, (cpu1 - cpu0) / f64(total_frames), wall_ms / f64(total_frames), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0))
+                        if bench_palette {
+                            idx_files := g.file_index_loaded ? len(g.file_index.files) : 0
+                            fmt.printfln("bench_palette mode=%s frames=%d cpu_ms_per_frame=%.4f work_ms_per_frame=%.3f input_work_ms=%.3f max_work_ms=%.3f wall_ms_per_frame=%.4f working_set_mb=%.2f peak_working_set_mb=%.2f index_ms=%.3f index_files=%d",
+                                bench_palette_files ? "files" : "commands", total_frames, (cpu1 - cpu0) / f64(total_frames), work_sum / f64(total_frames),
+                                input_work_count > 0 ? input_work_sum / f64(input_work_count) : 0, work_max, wall_ms / f64(total_frames),
+                                f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0), g.quick_index_ms, idx_files)
+                        } else {
+                            fmt.printfln("bench frames=%d cpu_ms_per_frame=%.4f work_ms_per_frame=%.3f input_work_ms=%.3f max_work_ms=%.3f wall_ms_per_frame=%.4f working_set_mb=%.2f peak_working_set_mb=%.2f",
+                                total_frames, (cpu1 - cpu0) / f64(total_frames), work_sum / f64(total_frames),
+                                input_work_count > 0 ? input_work_sum / f64(input_work_count) : 0, work_max, wall_ms / f64(total_frames),
+                                f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0))
+                        }
                         cui.cui_app_quit(app)
                     }
                 }
@@ -1779,12 +1941,21 @@ main :: proc() {
         if selftest && frame > 40 {
             cui.cui_app_quit(app)
         }
+        if selftest_quick && frame > 60 {
+            cui.cui_app_quit(app)
+        }
+        if selftest_quick_file && frame > 20 {
+            cui.cui_app_quit(app)
+        }
     }
-    if selftest {
+    if selftest || selftest_quick || selftest_quick_file {
         ws, peak := process_memory()
         text_len := ec.text_buffer_length(&g.buf)
-        fmt.printfln("selftest frames=%d text_len=%d dirty=%v working_set_mb=%.2f peak_working_set_mb=%.2f status=%.*s",
-            frame, text_len, ec.text_buffer_is_dirty(&g.buf), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0), g.status_len, raw_data(g.status_buf[:]))
+        ftxt := selftest_quick_file ? ec.text_buffer_flatten(&g.buf, context.temp_allocator) : nil
+        fmt.printfln("selftest frames=%d text_len=%d dirty=%v working_set_mb=%.2f peak_working_set_mb=%.2f cursor=%d,%d read_only=%v file=%s text=%q status=%.*s",
+            frame, text_len, ec.text_buffer_is_dirty(&g.buf), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0),
+            ec.text_buffer_cursor_logical_pos(&g.buf).x, ec.text_buffer_cursor_logical_pos(&g.buf).y, g.read_only,
+            string(g.filename[:]), string(ftxt), g.status_len, raw_data(g.status_buf[:]))
     }
     ime_shutdown()
     cui.cui_app_destroy(app)

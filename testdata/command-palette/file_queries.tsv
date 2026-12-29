@@ -1,0 +1,34 @@
+gm	src/gui/main.odin
+gui main	src/gui/main.odin
+render	src/gui/render.odin
+ime	src/gui/ime.odin
+theme	src/gui/theme.odin|src/data/themes/light_modern.json
+light modern	src/data/themes/light_modern.json
+text buffer	src/edit_core/text_buffer.odin|src/edit_core/text_buffer_search.odin
+gap	src/edit_core/gap_buffer.odin
+line index	src/edit_core/line_index.odin
+search	src/edit_core/search.odin|src/edit_core/text_buffer_search.odin
+settings	src/edit_core/settings.odin
+file io	src/edit_core/file_io.odin
+transforms	src/edit_core/transforms.odin|src/edit_core/transforms_test.odin
+measurement	src/edit_core/measurement.odin
+navigation	src/edit_core/navigation.odin
+highlight	src/highlight/cache.odin|src/highlight/definitions.odin|src/highlight/glob.odin|src/highlight/highlight_test.odin|src/highlight/highlighter.odin|src/highlight/language.odin|src/highlight/runtime.odin
+highlight defs	src/highlight/definitions.odin
+build sh	build.sh
+readme	README.md
+report	docs/report.md
+task	docs/command-palette-task.md
+quick bench	src/bench/quick_bench.odin
+trace	src/bench/trace_bench.odin
+cui shim	src/cui/cui_shim.c
+cui.odin	src/cui/cui.odin
+theme json	src/data/themes/light_modern.json
+test json	testdata/highlighting-tests/json.json
+grapheme	src/edit_core/grapheme.odin|testdata/GraphemeBreakTest-16.0.0.txt
+ucd	testdata/ucd.nounihan.grouped.xml
+lsh gen	tools/lsh-gen/main.odin
+unicode gen	tools/unicode-gen/main.odin
+cargo	ref_driver/Cargo.toml|ref_driver/Cargo.lock
+buffer tests	src/edit_core/buffer_tests.odin
+large 3mb	testdata/large_3mb.rs

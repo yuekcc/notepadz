@@ -1,0 +1,60 @@
+new_file	新建文件	new file
+open_file	打开文件	open file
+open_folder	打开目录	open folder project
+save_file	保存文件	save
+save_as	另存为	save as
+reopen_with_encoding	通过编码重新打开	reopen encoding
+save_with_encoding	通过编码保存	save encoding
+quit	退出	quit exit
+undo	撤销	undo
+redo	重做	redo
+cut	剪切	cut
+copy	复制	copy
+paste	粘贴	paste
+select_all	全选	select all
+clear_selection	清除选区	clear selection
+find	查找	find search
+replace	替换	replace
+find_next	查找下一个	find next
+toggle_overtype	切换覆盖模式	overtype insert
+toggle_read_only	切换只读	read only readonly
+move_line_up	向上移动行	move line up 上移 向上移动
+move_line_down	向下移动行	move line down 下移 向下移动
+delete_duplicate_lines	删除重复行	delete duplicate lines dedupe 去重 重复行
+delete_blank_lines	删除空行	delete blank lines 空行
+sort_lines_asc	按升序排列行	sort lines ascending 升序
+sort_lines_desc	按降序排列行	sort lines descending 降序
+upper_case	转换为大写	uppercase upper case 大写
+lower_case	转换为小写	lowercase lower case 小写
+title_case	转换为词首字母大写	title case capitalize 词首 首字母
+json_pretty	美化 JSON	format json beautify pretty 美化 格式化
+json_minify	压缩 JSON	minify json compact 压缩
+format_document	格式化文件	format document
+format_selection	格式化所选内容	format selection
+indent_spaces	使用空格缩进	indent spaces
+indent_tabs	使用制表符缩进	indent tabs
+convert_indent_spaces	将缩进转换为空格	convert indentation spaces
+convert_indent_tabs	将缩进转换为制表符	convert indentation tabs
+indent_increase	增加缩进	indent increase
+indent_decrease	减少缩进	indent decrease outdent unindent
+change_language	更改文件的语言	change language mode
+change_line_ending	更改行尾序列	change line ending eol
+change_encoding	更改文件编码	change encoding
+go_to_line	转到行	go to line goto 跳转 行号
+go_to_file	转到文件	go to file quick open 跳转 文件
+command_palette	命令面板	command palette 命令面板
+toggle_word_wrap	切换自动换行	toggle word wrap 自动换行
+copy_path	复制路径	copy path
+copy_relative_path	复制相对路径	copy relative path 相对路径
+open_in_terminal	在外部终端打开文件所在目录	open in terminal
+reveal_in_explorer	在文件资源管理器中显示	reveal in explorer file manager
+about	关于	about
+split_right	向右拆分编辑器	split editor right
+split_down	向下拆分编辑器	split editor down
+find_in_files	在文件中查找	find in files
+replace_in_files	在文件中替换	replace in files
+toggle_comment	切换行注释	toggle comment
+duplicate_line	复制当前行	duplicate line
+delete_line	删除当前行	delete line
+select_word	选择当前词	select word
+toggle_fullscreen	切换全屏	toggle fullscreen

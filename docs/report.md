@@ -21,7 +21,7 @@
 
 Rust 原版测试：93 passed。
 
-Odin 测试：74 passed（`src/edit_core` 65 + `src/highlight` 9）。移植与后续扩展项：
+Odin 测试：92 passed（`src/edit_core` 78 + `src/quick` 5 + `src/highlight` 9）。移植与后续扩展项：
 
 | 模块 | 数量 | 说明 |
 |---|---:|---|
@@ -32,6 +32,8 @@ Odin 测试：74 passed（`src/edit_core` 65 + `src/highlight` 9）。移植与�
 | unicode | 1 | `graphemes_may_join` |
 | highlight | 9 | glob 匹配、文件关联、跨行状态、Markdown 内嵌语言、检查点缓存与失效、31 个语料 golden 对比，另含超长行跨 chunk 偏移对齐、分帧预算回放收敛与检查点抽稀压缩 |
 | settings | 1 | settings.json 解析（默认值、注释、非法值） |
+| transforms | 11 | 排序/去重/删空行、大小写与词首、缩进转换、尾随空白、JSON/JSONC 美化压缩（注释、转义与选区范围）、批量撤销与光标/选区落点 |
+| quick | 5 | 两种 fuzzy 打分、边界/连续奖励、`.gitignore` 文件索引（嵌套规则、否定、目录规则）、最近打开加权 |
 | UAX #29 | 1 | 官方 `GraphemeBreakTest-16.0.0.txt`，1093/1093 行通过 |
 
 ### 1.1 移植 LSH
@@ -142,6 +144,73 @@ GUI 只为可见逻辑行取高亮：使用跨帧复用的 `Highlighter` 配合 
 
 链接注意：C 侧用 `/d/app/mingw64/bin/clang`（MinGW，UCRT）编译 `build/cui_clang/libcui.a`，Odin 用 `-build-mode:obj` 只生成目标文件，最终由同一个 clang 以 `-municode -mwindows` 链接；`src/win_shim.S` 提供 Odin 目标文件需要的 `__chkstk` 和 `_fltused`。CUI 构建脚本在 `build/build_cui_clang.sh`。代价：C 结构体变形时要更新断言。
 
+### 2.7 快速输入与命令面板
+
+对照集在 `testdata/command-palette/`：60 条命令（实际注册 51 条 + 参考列表 9 条）、67 条命令查询、830 个按 `.gitignore` 枚举的仓库文件、34 条文件查询。基准脚本 `tools/bench-command-palette.sh`，语料说明见 `testdata/command-palette/README.md`。
+
+**(a) fuzzy 打分器与最近打开**：命令侧每查询对 60 条候选排序，文件侧对 830 条路径排序。
+
+| 场景 | 打分器 | 关键词/别名或最近打开 | top-1 | top-3 | 每查询耗时 |
+|---|---|---:|---:|---:|---:|
+| 命令 | 贪心 | 无 | 68.7% | 68.7% | 0.012 ms |
+| 命令 | 贪心 | 有 | 97.0% | 100.0% | 0.035 ms |
+| 命令 | 动态规划 | 无 | 68.7% | 68.7% | 0.053 ms |
+| 命令 | 动态规划 | 有 | 97.0% | 100.0% | 0.083 ms |
+| 文件 | 贪心 | 无 | 85.3% | 85.3% | 0.82 ms |
+| 文件 | 贪心 | 有 | 97.1% | 100.0% | 0.82 ms |
+| 文件 | 动态规划 | 无 | 97.1% | 97.1% | 2.42 ms |
+| 文件 | 动态规划 | 有 | 100.0% | 100.0% | 2.42 ms |
+
+结论：命令与文件都选贪心打分。命令侧贪心与动态规划命中率相同、耗时约 0.4 倍；文件侧动态规划冷启动更好，但慢约 3 倍。加“最近打开”加权后贪心文件 top-1 从 85.3% 提到 97.1%、top-3 100%，因此采用贪心 + 最近打开加权。关键词别名影响明显：命令查询中英文查询 top-1 从 0% 提到 90%，中文查询同时补中文同义词后 top-1 从 97.9% 提到 100%。
+
+**(b) 批量变换与 JSON 方案**：文本语料 100,000 行 / 3,393,400 字节，JSON 语料 100,000 行 / 3,188,839 字节。`峰值` 为 Odin 分配器跟踪的临时与撤销分配，`提交` 为 gap buffer 已提交虚拟内存。
+
+| 操作 | 耗时 | 峰值内存 | 提交内存 | 结果 |
+|---|---:|---:|---:|---|
+| 升序排序 | 18.00 ms | 16.10 MB | 6.50 MB | 100,001 行 |
+| 降序排序 | 16.64 ms | 15.05 MB | 6.50 MB | 100,001 行 |
+| 删除重复行 | 8.06 ms | 13.31 MB | 6.50 MB | 84,831 B / 2,497 行 |
+| 删除空行 | 11.51 ms | 16.58 MB | 6.50 MB | 99,801 行 |
+| 转大写 | 59.65 ms | 12.95 MB | 6.50 MB | 100,001 行 |
+| 转小写 | 83.15 ms | 12.95 MB | 6.50 MB | 100,001 行 |
+| 词首大写 | 74.19 ms | 12.95 MB | 6.50 MB | 100,001 行 |
+| 缩进转制表符 | 10.29 ms | 14.66 MB | 6.50 MB | 3,094,000 B |
+| 缩进转空格 | 10.93 ms | 17.04 MB | 6.50 MB | 3,393,400 B（制表符语料 3,094,000 B） |
+| 去尾随空白 | 9.01 ms | 14.76 MB | 6.50 MB | 3,193,800 B |
+| JSON 美化 | 55.57 ms | 71.53 MB | 13.56 MB | 7,088,761 B / 499,993 行 |
+| JSON 压缩 | 44.61 ms | 62.37 MB | 6.12 MB | 3,088,839 B / 1 行 |
+
+所有操作一次批量替换、单条撤销记录即可恢复，3 MiB 规模全部低于 100 ms；JSON 美化的 token 与输出临时占用最高（峰值约 71.5 MB）。实现上排序改为 `slice.sort_by`（O(n log n)），去重使用哈希表（O(n)）。
+
+JSON 保真度对比（仓库内两份真实文件）：
+
+| 文件 | 原始 | 完整解析回写 | 只重排空白 |
+|---|---|---|---|
+| `src/data/themes/light_modern.json` | 3,697 B，严格 JSON，无注释 | 语义相等；非空白字节不等（键顺序/格式变化） | 语义相等；非空白字节完全一致 |
+| `testdata/highlighting-tests/json.json` | 851 B，JSONC，17 处注释、`\u` 转义、指数数字 | 语义相等；非空白字节不等；注释 17→0 | 语义相等；非空白字节完全一致；注释 17→17 |
+
+结论：选“只重排空白”方案。完整解析再回写会丢注释、改键顺序和数字/转义写法；只重排空白保留所有非空白 token，JSONC 注释原样保留，括号或字符串不配对时拒绝修改。完整语法校验未做（见已知限制）。
+
+**(c) 面板帧耗时、工作集与文件枚举**：要求 3 MiB `testdata/large_3mb.rs`，隐藏窗口、软件渲染、600 帧，两次运行范围。
+
+| 方案 | 每帧工作耗时 | 输入窗口每帧 | 最大单帧工作耗时 | 工作集 |
+|---|---:|---:|---:|---:|
+| 基线（无面板） | 0.364–0.369 ms | 0.34–0.44 ms | 1.40–1.56 ms | 56.40–56.42 MB |
+| 命令面板打开并输入 | 0.369 ms | 0.40–0.42 ms | 1.80–1.91 ms | 56.87–56.93 MB |
+| 转到文件打开并输入（830 文件，后台索引） | 0.400–0.407 ms | 2.02–2.08 ms | 5.91–6.27 ms | 57.32–57.35 MB |
+
+文件索引同步构建：仓库 830 个文件 14.76 ms，合成 3,000 个文件 33.69 ms；GUI 后台线程中仓库索引为 22.1–22.4 ms，主线程输入帧最大值仍为约 6.3 ms。结论：选后台线程索引并缓存结果。命令面板开销接近噪声（工作集 +0.5 MB）；转到文件每次输入重排 830 项约 2 ms，最坏约 6.3 ms，仍在 16.7 ms 帧预算内；同步索引在 3,000 文件时会超过一帧，故不选。
+
+**(d) 不可用命令的呈现策略**：用命令语料在 4 种上下文（无文件可编辑、有文件可编辑、有选区、只读且有选区）下模拟 67 条查询，比较“隐藏”“置灰且键盘跳过”“置灰可选但回车无效”。
+
+| 策略 | 到可用目标平均下移次数 | 首项回车成功 | 不可用命令用户可见 | 首项回车落空 | 平均可选死项 |
+|---|---:|---:|---:|---:|---:|
+| 隐藏 | 0.03 | 97.3% | 0% | 0% | 0.0 |
+| 置灰且键盘跳过 | 0.03 | 97.3% | 100% | 0% | 0.0 |
+| 置灰可选但回车无效 | 0.04 | 96.4% | 100% | 21.1% | 1.0 |
+
+结论：置灰可选最差，只读场景首项回车落空率 47.8%，没有收益；“隐藏”和“置灰且跳过”击键次数与首项成功相同，后者能让用户看到命令存在但当前不可用。该实验只测代理指标，真实操作效率需要用户测试；默认实现目前只显示可用命令，最终呈现方式列在产品问题里待确认。
+
 ## 3. GUI 验收
 
 构建命令：
@@ -166,6 +235,15 @@ GUI 只为可见逻辑行取高亮：使用跨帧复用的 `Highlighter` 配合 
 
 GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 撤销、Ctrl+Y/Ctrl+Shift+Z 重做、Ctrl+F 查找、Ctrl+H 替换、Ctrl+A 全选、Ctrl+C/X/V 剪贴板、Ctrl+W 折行开关、Ctrl+T 覆盖模式、Ctrl+Q 退出；方向/Home/End/PageUp/PageDown、Shift 扩展选区、Tab/Shift+Tab 缩进；查找栏支持 Aa/W/.* 切换。编辑区双击选中一个词，双击后按住拖动按词扩展选区（连击判定用 CUI 的 `click_count`，0.4 秒且位移小于 5 px 内算连击；词边界由核心 `word_select` 决定）。
 
+快速输入与命令注册表验收（隐藏窗口、CUI 输入注入）：
+
+- 命令注册表 `src/gui/commands.odin` 共 51 条命令；菜单项、快捷键与命令面板均从同一张表读取（id、标题、关键词、快捷键、可用条件、执行函数）。菜单中不可用命令置灰，快捷键执行前检查可用条件。
+- 快速输入自测：先 `printf 'b\na\nb\n' > build/quick_test.txt`，再运行 `./build/notepadz.exe --selftest-quick build/quick_test.txt`。依次经命令面板执行升序、删除重复行、转大写，再经转到行跳到第 2 行，切换只读后输入 `X`（应被忽略）再切回可写，保存。实际输出 `cursor=0,1 read_only=false`，文件字节 `410a420a`（`A\nB\n`），`dirty=false`。
+- 转到文件自测：在 `build/qt_dir/` 放置 `alpha.txt`（`alpha\n`）与 `beta.txt`（`beta\nmore\n`），运行 `./build/notepadz.exe --selftest-quick-file build/qt_dir/alpha.txt`，Ctrl+P 输入 `beta` 回车后打开 `build/qt_dir/beta.txt`，缓冲区为 `beta\nmore\n`。文件索引遵守根 `.gitignore`、嵌套 `.gitignore`、否定规则与目录规则（`odin test src/quick`）。
+- IME 候选窗跟随快速输入光标（`ime_caret_rect` 优先返回快速输入框位置）。
+
+GUI 快捷键补充：Ctrl+P 转到文件、Ctrl+Shift+P 命令面板、Ctrl+G 转到行、Ctrl+R 等价于 Ctrl+H 替换、Alt+Up/Down 移动行、Shift+Alt+F 格式化文件、Tab/Shift+Tab 仍为缩进/反缩进（现已由命令注册表统一分派）。
+
 ## 4. 当前默认的产品选择（待确认）
 
 本次为了完成可运行交付先用了以下默认值；如需调整请告诉我：
@@ -178,6 +256,21 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 - 终端 TUI：未移植（按“GUI 用不到的不移植”）。
 - 目标平台：Windows 11 x64（CUI Win32 后端，自动优先 OpenGL、失败回退软件渲染）。
 
+### 4.1 快速输入与命令的产品问题（待确认）
+
+以下选择没有替用户拍板，当前默认值列在括号里：
+
+1. 命令标题用中文还是加英文/拼音别名（当前：中文标题，关键词里带英文与中文同义词；基准见 2.7(a)）。
+2. 面板里显示还是隐藏当前不可用的命令（当前：隐藏；2.7(d) 代理测试中立灰并键盘跳过可提示用户且不增加击键）。
+3. 执行命令后是否关闭面板（当前：关闭）。
+4. 是否记住上次查询（当前：不记住，每次打开清空）。
+5. 转到文件用 Ctrl+P 还是和命令面板同一个入口（当前：Ctrl+P 单独入口，命令面板为 Ctrl+Shift+P）。
+6. 默认显示哪些分组和图标（当前：不分组，图标为文件类型首字母缩写与命令的 `>`）。
+7. 只读切换是否随文件保留（当前：打开或新建文件时重置为可写）。
+8. JSONC 含注释时是拒绝还是保留注释（当前：保留注释，见 2.7(b)）。
+9. 有选区时排序/去重作用于选区还是全文（当前：按选区覆盖的完整行；无选区时作用于全文；大小写变换按精确选区字节）。
+10. “词首字母大写”对驼峰/下划线的断词规则（当前：非字母数字和下划线分界，驼峰在“小写后接大写”处保持词首大写，中文等无大小写字符原样保留并连续为同一段）。
+
 ## 5. 已知限制
 
 - 搜索正则使用 Odin 标准库 `core:text/regex`（Thompson NFA 虚拟机）：支持字符类、`\d`/`\w`/`\s`、分组与 `(?:...)`、`|`、`* + ? {m,n}` 及惰性量词、`^`/`$` 多行与 `\b`，最多 9 个捕获组；不支持环视与反向引用，`\b`/`\w` 按 ASCII 判定，`.` 不匹配换行；多行 `^`/`$` 与全词边界由核心层预处理和后校验实现。
@@ -185,12 +278,17 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 - 与原版一致，超过 32768 字节的单行不参与高亮；`settings.json` 的 `files.associations` 尚未支持。
 - GUI 绘制对宽字符/组合字符的列宽按码点近似；折行和光标定位由核心的 grapheme 测量负责。
 - Odin TextBuffer 回放比 Rust bench 慢约 1.6 倍；gap buffer 本身比 Rust 快。
+- 快速输入未实现拆分编辑器、在文件中查找/替换等命令；当前注册表只包含可执行命令，命令标题为中文，`keywords` 提供英文/中文同义词，但没有拼音索引。
+- JSON 美化/压缩使用词法扫描与括号/字符串配对校验，不拒绝全部非法 JSON 语法（例如缺冒号或多余 token 可能被重排）；JSONC 注释会原样保留，压缩时行注释保留换行。
+- 转到文件首次打开使用后台线程枚举项目目录；根目录优先用“打开目录”选定的项目，否则用当前文件所在目录，未打开文件时用进程工作目录；跳过符号链接，嵌套 `.gitignore` 支持常见的 `*`、`**`、`?`、`[]`、`!` 与目录规则。
+- 只读切换仅作用于当前窗口状态，不随文件保存或恢复；快速输入的不可用命令目前不显示在列表中。
 
 ## 6. 复现命令
 
 ```
 cd Z:/projects/notepadz
 odin test src/edit_core
+odin test src/quick
 odin test src/highlight
 odin build tools/lsh-gen -out:build/lsh-gen.exe -o:speed
 build/lsh-gen.exe third_party/lsh/definitions src/highlight/definitions.odin
@@ -198,5 +296,11 @@ odin build src/driver -out:build/odin_driver.exe -o:speed
 odin build src/bench -out:build/trace_bench.exe -o:speed && ./build/trace_bench.exe
 ./build.sh
 ./build/notepadz.exe --bench 300 testdata/large_3mb.rs
+./build/notepadz.exe --bench-palette 300 testdata/large_3mb.rs
+./build/notepadz.exe --root . --bench-palette-files 300 testdata/large_3mb.rs
 ./build/notepadz.exe --selftest <file>
+./build/notepadz.exe --selftest-quick <file>
+./build/notepadz.exe --selftest-quick-file <file>
+./tools/bench-command-palette.sh
+odin test src/quick
 ```

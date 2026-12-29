@@ -4,6 +4,7 @@ import "core:time"
 import cui "../cui"
 import ec "../edit_core"
 import hl "../highlight"
+import qk "../quick"
 
 TITLE_H :: f32(32)
 TITLE_BTN_W :: f32(46)
@@ -33,90 +34,12 @@ Menu_Kind :: enum u8 {
     Help,
 }
 
-Menu_Action :: enum u8 {
-    None,
-    New,
-    Open,
-    Save,
-    SaveAs,
-    Quit,
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    Find,
-    Replace,
-    SelectAll,
-    ToggleWrap,
-    About,
-}
-
 Picker_Kind :: enum u8 {
     None,
     Language,
     LineEnding,
     Encoding,
     Indent,
-}
-
-@(private)
-ENCODING_NAMES := [?]string{
-    "UTF-8",
-    "UTF-8 BOM",
-    "UTF-16LE",
-    "UTF-16BE",
-    "UTF-32LE",
-    "UTF-32BE",
-    "GB18030",
-}
-
-MenuItem :: struct {
-    label: string,
-    shortcut: string,
-    action: Menu_Action,
-}
-
-@(private)
-MENU_FILE_ITEMS := [?]MenuItem{
-    {"新建", "Ctrl+N", .New},
-    {"打开(O)", "Ctrl+O", .Open},
-    {"保存(S)", "Ctrl+S", .Save},
-    {"另存为(A)", "Ctrl+Shift+S", .SaveAs},
-    {"退出(X)", "Ctrl+Q", .Quit},
-}
-
-@(private)
-MENU_EDIT_ITEMS := [?]MenuItem{
-    {"撤销(U)", "Ctrl+Z", .Undo},
-    {"重做(R)", "Ctrl+Y", .Redo},
-    {"剪切(T)", "Ctrl+X", .Cut},
-    {"复制(C)", "Ctrl+C", .Copy},
-    {"粘贴(P)", "Ctrl+V", .Paste},
-    {"查找(F)", "Ctrl+F", .Find},
-    {"替换(L)", "Ctrl+R", .Replace},
-    {"全选(A)", "Ctrl+A", .SelectAll},
-}
-
-@(private)
-MENU_VIEW_ITEMS := [?]MenuItem{
-    {"自动换行(W)", "Alt+Z", .ToggleWrap},
-}
-
-@(private)
-MENU_HELP_ITEMS := [?]MenuItem{
-    {"关于(A)", "", .About},
-}
-
-menu_items :: proc "contextless" (menu: Menu_Kind) -> []MenuItem {
-    switch menu {
-    case .File: return MENU_FILE_ITEMS[:]
-    case .Edit: return MENU_EDIT_ITEMS[:]
-    case .View: return MENU_VIEW_ITEMS[:]
-    case .Help: return MENU_HELP_ITEMS[:]
-    case .None:
-    }
-    return nil
 }
 
 menu_title :: proc "contextless" (menu: Menu_Kind) -> string {
@@ -223,6 +146,15 @@ GUI :: struct {
     last_cursor_offset: int,
     last_buffer_generation: u32,
     open_job: ^Open_Job,
+    read_only: bool,
+    project_root: [dynamic]u8,
+    recent_files: [dynamic]string,
+    encoding_action: Encoding_Action,
+    quick: Quick_State,
+    file_index: qk.File_Index,
+    file_index_loaded: bool,
+    quick_index_ms: f64,
+    index_job: ^Index_Job,
 }
 
 draw_text_bytes :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, x, y: f32, color: cui.CUI_Color, bytes: []u8) {
@@ -297,18 +229,34 @@ menu_title_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f3
     return cui.CUI_Rect{}
 }
 
+@(private)
+menu_group_of :: proc "contextless" (menu: Menu_Kind) -> Menu_Group {
+    switch menu {
+    case .File: return .File
+    case .Edit: return .Edit
+    case .View: return .View
+    case .Help: return .Help
+    case .None:
+    }
+    return .None
+}
+
 menu_dropdown_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f32) -> cui.CUI_Rect {
     tr := menu_title_rect(ui, menu, vw)
-    items := menu_items(menu)
+    n := menu_command_count(menu_group_of(menu))
     w: f32 = 190
-    for item in items {
-        need := text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, item.label) + 24 + 12
-        if len(item.shortcut) > 0 {
-            need += text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, item.shortcut) + 24
+    for i in 0 ..< n {
+        cmd := menu_command_at(menu_group_of(menu), i)
+        if cmd == nil do continue
+        label := len(cmd.menu_label) > 0 ? cmd.menu_label : cmd.title
+        need := text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, label) + 24 + 12
+        sc := command_shortcut_label(cmd)
+        if len(sc) > 0 {
+            need += text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, sc) + 24
         }
         if need > w do w = need
     }
-    h := f32(8) + f32(len(items)) * MENU_ITEM_H + f32(6)
+    h := f32(8) + f32(n) * MENU_ITEM_H + f32(6)
     return cui.CUI_Rect{tr.x, TITLE_H + MENU_H, w, h}
 }
 
@@ -338,8 +286,8 @@ title_close_rect :: proc "contextless" (vw: f32) -> cui.CUI_Rect {
 }
 
 menu_hit_item :: proc "contextless" (ui: ^cui.CUI_Ctx, menu: Menu_Kind, vw: f32, x, y: f32) -> int {
-    items := menu_items(menu)
-    for _, i in items {
+    n := menu_command_count(menu_group_of(menu))
+    for i in 0 ..< n {
         if in_rect(menu_item_rect(ui, menu, i, vw), x, y) do return i
     }
     return -1
@@ -852,21 +800,27 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         dr.x += rect.x
         dr.y += rect.y
         cui.cui_draw_rect_border(ui, dr, cui.cui_corners_all(0), col.menu_drop, col.menu_border, 1)
-        items := menu_items(g.menu_open)
+        mg := menu_group_of(g.menu_open)
+        n := menu_command_count(mg)
         hover := menu_hit_item(ui, g.menu_open, rect.w, g.mouse_x, g.mouse_y)
-        for item, i in items {
+        for i in 0 ..< n {
+            cmd := menu_command_at(mg, i)
+            if cmd == nil do continue
             ir := menu_item_rect(ui, g.menu_open, i, rect.w)
             ir.x += rect.x
             ir.y += rect.y
-            fg := col.menu_fg
-            if i == hover {
+            enabled := command_available(g, cmd)
+            fg := enabled ? col.menu_fg : col.muted
+            if i == hover && enabled {
                 cui.cui_draw_rect(ui, ir, cui.cui_corners_all(0), col.menu_sel)
                 fg = col.menu_sel_fg
             }
-            draw_text_lit(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, ir.x + 12, ir.y + 5, fg, item.label)
-            if len(item.shortcut) > 0 {
-                sw := text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, item.shortcut)
-                draw_text_lit(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, ir.x + ir.w - 12 - sw, ir.y + 5, fg, item.shortcut)
+            label := len(cmd.menu_label) > 0 ? cmd.menu_label : cmd.title
+            draw_text_lit(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, ir.x + 12, ir.y + 5, fg, label)
+            sc := command_shortcut_label(cmd)
+            if len(sc) > 0 {
+                sw := text_width(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, sc)
+                draw_text_lit(ui, cui.CUI_FONT_BODY, MENU_FONT_SIZE, ir.x + ir.w - 12 - sw, ir.y + 5, fg, sc)
             }
         }
     }
@@ -1013,4 +967,6 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
             draw_centered_text(ui, cui.CUI_FONT_BODY, 13, r.x + r.w * 0.5, r.y + 5, fg, label)
         }
     }
+
+    draw_quick(g, ui, rect)
 }
