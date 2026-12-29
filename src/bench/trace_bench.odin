@@ -107,9 +107,9 @@ run_gap :: proc(tr: ^Trace) -> (ok: bool, ms: f64, mem_commit: int) {
     if !gok do return false, 0, 0
     defer ec.gap_buffer_destroy(&gb)
     t0 := time.tick_now()
-    ec.gap_buffer_replace(&gb, 0, 9223372036854775807, tr.start)
+    _ = ec.gap_buffer_replace(&gb, 0, 9223372036854775807, tr.start)
     for p in tr.patches {
-        ec.gap_buffer_replace(&gb, p.offset, p.offset + p.del_len, p.text)
+        _ = ec.gap_buffer_replace(&gb, p.offset, p.offset + p.del_len, p.text)
     }
     dt := time.tick_diff(t0, time.tick_now())
     ms = time.duration_milliseconds(dt)

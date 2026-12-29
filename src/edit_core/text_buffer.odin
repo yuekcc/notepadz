@@ -79,10 +79,14 @@ Search_Active :: struct {
     last_start: int,
     last_end: int,
     last_caps: [dynamic]int,
+    cache_text: []u8,
+    cache_gen: u32,
+    win_buf: []u8,
 }
 
 Text_Buffer :: struct {
     buffer: Gap_Buffer,
+    line_index: Line_Index,
     undo_stack: [dynamic]History_Entry,
     redo_stack: [dynamic]History_Entry,
     last_history_type: History_Type,
@@ -136,6 +140,7 @@ text_buffer_new :: proc(small: bool) -> (Text_Buffer, bool) {
         tab_size = 4,
         encoding = "UTF-8",
     }
+    line_index_reset_empty(&b.line_index)
     when ODIN_OS == .Windows {
         b.newline_format = .CrLf
     } else {
@@ -166,6 +171,10 @@ destroy_search_active :: proc(s: ^Search_Active) {
         free(s.regex)
     }
     if s.last_caps != nil do delete(s.last_caps)
+    if s.cache_text != nil do delete(s.cache_text)
+    if s.win_buf != nil do delete(s.win_buf)
+    s.cache_text = nil
+    s.win_buf = nil
     s.valid = false
 }
 
@@ -175,6 +184,8 @@ text_buffer_destroy :: proc(b: ^Text_Buffer) {
     clear_history_stack(&b.redo_stack)
     delete(b.redo_stack)
     destroy_search_active(&b.search)
+    delete(b.line_index.blocks)
+    b.line_index.blocks = nil
     gap_buffer_destroy(&b.buffer)
 }
 
@@ -489,30 +500,40 @@ text_buffer_reflow_internal :: proc(b: ^Text_Buffer, force: bool) {
 
 goto_line_start :: proc(b: ^Text_Buffer, cursor: Cursor, y: Coord) -> Cursor {
     result := cursor
-    seek_to_line_start := true
+    total := b.line_index.total_lines
+    if total < 1 do total = 1
+    target_y := clamp(y, Coord(0), total - 1)
 
-    if y > result.logical_pos.y {
-        for y > result.logical_pos.y {
-            chunk := text_buffer_read_forward(b, result.offset)
-            if len(chunk) == 0 do break
-            delta, line := lines_fwd_simple(chunk, 0, result.logical_pos.y, y)
-            result.offset += delta
-            result.logical_pos.y = line
+    off: int
+    dy := target_y - cursor.logical_pos.y
+    if dy >= -16 && dy <= 16 && cursor.logical_pos.y >= 0 && cursor.logical_pos.y < total {
+        off = line_start_offset_near(b, cursor.offset)
+        if dy > 0 {
+            steps := dy
+            for steps > 0 {
+                next_off := next_line_offset_after(b, off)
+                if next_off == off do break
+                off = next_off
+                steps -= 1
+            }
+            if steps != 0 do off = text_buffer_line_start_offset(b, target_y)
+        } else if dy < 0 {
+            steps := -dy
+            for steps > 0 {
+                prev_off := 0
+                if off > 0 do prev_off = line_start_offset_near(b, off - 1)
+                if prev_off == off do break
+                off = prev_off
+                steps -= 1
+            }
+            if steps != 0 do off = text_buffer_line_start_offset(b, target_y)
         }
-        seek_to_line_start = result.offset == text_buffer_length(b) && result.offset != cursor.offset
+    } else {
+        off = text_buffer_line_start_offset(b, target_y)
     }
 
-    if seek_to_line_start {
-        for {
-            chunk := text_buffer_read_backward(b, result.offset)
-            if len(chunk) == 0 do break
-            delta, line := lines_bwd_simple(chunk, len(chunk), result.logical_pos.y, y)
-            result.offset -= len(chunk) - delta
-            result.logical_pos.y = line
-            if delta > 0 do break
-        }
-    }
-
+    result.offset = off
+    result.logical_pos.y = target_y
     if result.offset == cursor.offset do return result
 
     result.logical_pos.x = 0
@@ -553,16 +574,21 @@ cursor_move_to_offset_internal :: proc(b: ^Text_Buffer, cursor_in: Cursor, offse
     cursor := cursor_in
     if offset == cursor.offset do return cursor
 
-    if b.word_wrap_column <= 0 && offset > cursor.offset && offset - cursor.offset > 1024 {
-        for {
-            next := goto_line_start(b, cursor, cursor.logical_pos.y + 1)
-            if next.offset > offset || next.offset <= cursor.offset do break
-            cursor = next
+    if b.word_wrap_column <= 0 && !(offset > cursor.offset && offset - cursor.offset <= 1024) {
+        target_off := clamp(offset, 0, text_buffer_length(b))
+        line_y := line_index_line_at_offset(b, target_off)
+        cursor = goto_line_start(b, cursor, line_y)
+    } else if b.word_wrap_column > 0 {
+        if offset > cursor.offset && offset - cursor.offset > 1024 {
+            for {
+                next := goto_line_start(b, cursor, cursor.logical_pos.y + 1)
+                if next.offset > offset || next.offset <= cursor.offset do break
+                cursor = next
+            }
         }
-    }
-
-    for offset < cursor.offset {
-        cursor = goto_line_start(b, cursor, cursor.logical_pos.y - 1)
+        for offset < cursor.offset {
+            cursor = goto_line_start(b, cursor, cursor.logical_pos.y - 1)
+        }
     }
 
     cfg := text_buffer_measurement_config(b)
@@ -959,40 +985,71 @@ edit_begin :: proc(b: ^Text_Buffer, history_type: History_Type, cursor: Cursor) 
     b.active_edit_off = cursor.offset
 }
 
+text_buffer_apply_replace :: proc(b: ^Text_Buffer, start, end: int, src: []u8) -> bool {
+    text_len := b.buffer.text_length
+    s := clamp(start, 0, text_len)
+    e := clamp(end, s, text_len)
+    fast_bi, delta_bytes, line_delta, fast_ok := line_index_fast_single_block_plan(b, s, e, src)
+    if !gap_buffer_replace(&b.buffer, s, e, src) do return false
+    if fast_ok {
+        line_index_apply_single_block_fast(b, fast_bi, delta_bytes, line_delta, b.buffer.text_length)
+    } else {
+        line_index_apply_edit(b, s, e, len(src))
+    }
+    return true
+}
+
+text_buffer_edit_fits :: proc(b: ^Text_Buffer, start, end, insert_len: int) -> bool {
+    text_len := b.buffer.text_length
+    s := clamp(start, 0, text_len)
+    e := clamp(end, s, text_len)
+    return gap_buffer_ensure_edit(&b.buffer, s, insert_len, e - s)
+}
+
 edit_write :: proc(b: ^Text_Buffer, text: []u8) {
     if len(text) == 0 do return
-    logical_y_before := edit_logical_y(b)
+    if !text_buffer_edit_fits(b, b.active_edit_off, b.active_edit_off, len(text)) do return
     anchor, _ := edit_prepare(b, b.active_edit_off, text)
 
     undo := &b.undo_stack[len(b.undo_stack) - 1]
+    old_added_len := len(undo.added)
     append(&undo.added, ..text)
 
-    gap_buffer_replace(&b.buffer, b.active_edit_off, b.active_edit_off, text)
+    if !text_buffer_apply_replace(b, b.active_edit_off, b.active_edit_off, text) {
+        resize(&undo.added, old_added_len)
+        return
+    }
     b.active_edit_off += len(text)
     b.cursor = cursor_move_to_offset_internal(b, anchor, b.active_edit_off)
-    b.stats.logical_lines += edit_logical_y(b) - logical_y_before
 }
 
 edit_delete :: proc(b: ^Text_Buffer, to: Cursor) {
     if b.active_edit_off == to.offset do return
 
+    start := min(b.active_edit_off, to.offset)
+    stop := max(b.active_edit_off, to.offset)
+    if !text_buffer_edit_fits(b, start, stop, 0) do return
+
+    saved_cursor := b.cursor
+    saved_active := b.active_edit_off
+
     backward := to.offset < b.active_edit_off
     end: int
-    end_y: Coord
     if backward {
         end = b.active_edit_off
-        end_y = edit_logical_y(b)
         b.cursor = to
         b.active_edit_off = to.offset
     } else {
         end = to.offset
-        end_y = to.logical_pos.y
     }
 
     logical_y_before := edit_logical_y(b)
     anchor, remeasure := edit_prepare(b, end, nil)
 
     undo := &b.undo_stack[len(b.undo_stack) - 1]
+    saved_undo_offset := undo.offset
+    saved_undo_y := undo.logical_y
+    saved_deleted_len := len(undo.deleted)
     if backward {
         undo.offset = b.active_edit_off
         undo.logical_y = logical_y_before
@@ -1000,8 +1057,14 @@ edit_delete :: proc(b: ^Text_Buffer, to: Cursor) {
     gap_buffer_extract_raw(&b.buffer, b.active_edit_off, end, &undo.deleted, backward ? 0 : 9223372036854775807)
 
     count := end - b.active_edit_off
-    _ = gap_buffer_allocate_gap(&b.buffer, b.active_edit_off, 0, count)
-    b.stats.logical_lines += logical_y_before - end_y
+    if !text_buffer_apply_replace(b, b.active_edit_off, b.active_edit_off + count, nil) {
+        resize(&undo.deleted, saved_deleted_len)
+        undo.offset = saved_undo_offset
+        undo.logical_y = saved_undo_y
+        b.cursor = saved_cursor
+        b.active_edit_off = saved_active
+        return
+    }
     if remeasure {
         b.cursor = cursor_move_to_offset_internal(b, anchor, b.active_edit_off)
     }
@@ -1477,6 +1540,7 @@ text_buffer_undo_redo :: proc(b: ^Text_Buffer, undo: bool) {
         if len(from^) == 0 do break
         top := &from^[len(from^) - 1]
         if entry_gen_has && top.generation_before != entry_buffer_generation do break
+        if top.kind == .Text && !text_buffer_edit_fits(b, top.offset, top.offset + len(top.added), len(top.deleted)) do break
         entry := pop(from)
         append(to, entry)
         change := &to^[len(to^) - 1]
@@ -1504,11 +1568,19 @@ text_buffer_undo_redo :: proc(b: ^Text_Buffer, undo: bool) {
 
             edit_word_wrap_layout_prepare(b, safe_cursor, change.offset, change.offset + len(change.deleted), len(change.added))
 
-            gap_buffer_replace(&b.buffer, change.offset, change.offset + len(change.deleted), change.added[:])
+            if !text_buffer_apply_replace(b, change.offset, change.offset + len(change.deleted), change.added[:]) {
+                tmp := change.deleted
+                change.deleted = change.added
+                change.added = tmp
+                back := pop(to)
+                append(from, back)
+                b.active_edit_line_info_has = false
+                break
+            }
 
             tmp_lines := b.stats.logical_lines
-            b.stats.logical_lines = change.logical_lines_before
             change.logical_lines_before = tmp_lines
+            b.stats.logical_lines = b.line_index.total_lines
 
             tmp_sel_has := b.selection_has
             b.selection_has = change.selection_before_has

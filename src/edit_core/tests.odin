@@ -334,8 +334,8 @@ test_word_navigation_split_newline :: proc(t: ^testing.T) {
     for c in cases {
         doc, ok := gap_buffer_new(true)
         testing.expect(t, ok)
-        gap_buffer_replace(&doc, 0, 0, transmute([]u8)c.text)
-        gap := gap_buffer_allocate_gap(&doc, c.gap, 0, 0)
+        _ = gap_buffer_replace(&doc, 0, 0, transmute([]u8)c.text)
+        gap, _ := gap_buffer_allocate_gap(&doc, c.gap, 0, 0)
         _ = gap
         testing.expect(t, string(gap_buffer_read_forward(&doc, 0)) == c.text[:c.gap])
         testing.expect(t, string(gap_buffer_read_backward(&doc, len(c.text))) == c.text[c.gap:])

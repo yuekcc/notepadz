@@ -1,6 +1,9 @@
 package edit_core
 
 import "base:runtime"
+import "core:bytes"
+import "core:math/bits"
+import x86 "core:simd/x86"
 import "core:text/regex"
 import rc "core:text/regex/common"
 import rvm "core:text/regex/virtual_machine"
@@ -365,35 +368,152 @@ regex_search_from :: proc(re: ^Compiled_Regex, text: string, start: int) -> (Reg
     }
 }
 
-regex_search_literal :: proc(re: ^Compiled_Regex, text: string, start: int) -> (Regex_Match, bool) {
-    pat := re.literal_text
-    if len(pat) == 0 do return Regex_Match{}, false
+ascii_fold_byte :: proc "contextless" (c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' do return c + 32
+    return c
+}
+
+literal_match_make :: proc(start, end: int) -> Regex_Match {
+    caps := make([dynamic]int, context.allocator)
+    append(&caps, start, end)
+    return Regex_Match{start = start, end = end, caps = caps}
+}
+
+@(enable_target_feature="sse2")
+literal_find_cs :: proc(hay: []u8, pat: []u8, start: int) -> int #no_bounds_check {
+    n := len(pat)
+    limit := len(hay) - n
     i := max(start, 0)
-    if i > len(text) do return Regex_Match{}, false
-    for i + len(pat) <= len(text) {
-        ok := true
-        for k in 0 ..< len(pat) {
-            a := text[i + k]
-            b := pat[k]
-            if !re.match_case {
-                if a >= 'A' && a <= 'Z' do a += 32
-                if b >= 'A' && b <= 'Z' do b += 32
+    if i > limit do return -1
+
+    v0 := x86._mm_set1_epi8(i8(pat[0]))
+    if n == 1 {
+        for i + 15 <= limit {
+            v := x86._mm_loadu_si128(cast(^x86.__m128i)raw_data(hay[i:]))
+            mask := u32(x86._mm_movemask_epi8(x86._mm_cmpeq_epi8(v, v0)))
+            for mask != 0 {
+                bit := int(bits.count_trailing_zeros(mask))
+                mask &= mask - 1
+                return i + bit
             }
-            if a != b {
-                ok = false
-                break
-            }
+            i += 16
         }
-        if ok {
-            if !re.whole_word || regex_is_bounded_word(text, i, i + len(pat)) {
-                caps := make([dynamic]int, context.allocator)
-                append(&caps, i, i + len(pat))
-                return Regex_Match{start = i, end = i + len(pat), caps = caps}, true
+        for i <= limit {
+            if hay[i] == pat[0] do return i
+            i += 1
+        }
+        return -1
+    }
+
+    vlast := x86._mm_set1_epi8(i8(pat[n - 1]))
+    for i + n + 14 < len(hay) && i + 15 <= limit {
+        v := x86._mm_loadu_si128(cast(^x86.__m128i)raw_data(hay[i:]))
+        vt := x86._mm_loadu_si128(cast(^x86.__m128i)raw_data(hay[i + n - 1:]))
+        m := u32(x86._mm_movemask_epi8(x86._mm_cmpeq_epi8(v, v0))) & u32(x86._mm_movemask_epi8(x86._mm_cmpeq_epi8(vt, vlast)))
+        for m != 0 {
+            bit := int(bits.count_trailing_zeros(m))
+            m &= m - 1
+            cand := i + bit
+            if bytes.equal(hay[cand:cand + n], pat) do return cand
+        }
+        i += 16
+    }
+    for i <= limit {
+        if hay[i] == pat[0] && hay[i + n - 1] == pat[n - 1] && bytes.equal(hay[i:i + n], pat) do return i
+        i += 1
+    }
+    return -1
+}
+
+@(enable_target_feature="sse2")
+literal_find_ci :: proc(hay: []u8, pat: []u8, start: int) -> int #no_bounds_check {
+    n := len(pat)
+    limit := len(hay) - n
+    i := max(start, 0)
+    if i > limit do return -1
+
+    fold_buf: [256]u8
+    if n <= len(fold_buf) {
+        for k in 1 ..< n do fold_buf[k] = ascii_fold_byte(pat[k])
+    }
+
+    c0 := ascii_fold_byte(pat[0])
+    is_alpha := c0 >= 'a' && c0 <= 'z'
+    v0 := x86._mm_set1_epi8(i8(c0))
+    v1 := x86._mm_set1_epi8(i8(c0 - 32))
+
+    for i + 15 <= limit {
+        v := x86._mm_loadu_si128(cast(^x86.__m128i)raw_data(hay[i:]))
+        m: u32
+        if is_alpha {
+            m1 := x86._mm_cmpeq_epi8(v, v0)
+            m2 := x86._mm_cmpeq_epi8(v, v1)
+            m = u32(x86._mm_movemask_epi8(x86._mm_or_si128(m1, m2)))
+        } else {
+            m = u32(x86._mm_movemask_epi8(x86._mm_cmpeq_epi8(v, v0)))
+        }
+        for m != 0 {
+            bit := int(bits.count_trailing_zeros(m))
+            m &= m - 1
+            cand := i + bit
+            ok := true
+            if n <= len(fold_buf) {
+                for k in 1 ..< n {
+                    if ascii_fold_byte(hay[cand + k]) != fold_buf[k] {
+                        ok = false
+                        break
+                    }
+                }
+            } else {
+                for k in 1 ..< n {
+                    if ascii_fold_byte(hay[cand + k]) != ascii_fold_byte(pat[k]) {
+                        ok = false
+                        break
+                    }
+                }
             }
+            if ok do return cand
+        }
+        i += 16
+    }
+
+    for i <= limit {
+        if ascii_fold_byte(hay[i]) == c0 {
+            ok := true
+            for k in 1 ..< n {
+                if ascii_fold_byte(hay[i + k]) != ascii_fold_byte(pat[k]) {
+                    ok = false
+                    break
+                }
+            }
+            if ok do return i
         }
         i += 1
     }
-    return Regex_Match{}, false
+    return -1
+}
+
+regex_search_literal :: proc(re: ^Compiled_Regex, text: string, start: int) -> (Regex_Match, bool) {
+    pat := re.literal_text
+    n := len(pat)
+    if n == 0 do return Regex_Match{}, false
+    hay := transmute([]u8)text
+    if len(hay) < n do return Regex_Match{}, false
+
+    i := max(start, 0)
+    for {
+        found: int
+        if re.match_case {
+            found = literal_find_cs(hay, pat, i)
+        } else {
+            found = literal_find_ci(hay, pat, i)
+        }
+        if found < 0 do return Regex_Match{}, false
+        if !re.whole_word || regex_is_bounded_word(text, found, found + n) {
+            return literal_match_make(found, found + n), true
+        }
+        i = found + 1
+    }
 }
 
 regex_search_bytes :: proc(re: ^Compiled_Regex, text: []u8, start_byte: int) -> (Regex_Match, bool) {

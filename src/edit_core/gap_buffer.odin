@@ -3,7 +3,7 @@ package edit_core
 import "core:mem"
 import "core:sys/windows"
 
-LARGE_CAPACITY :: 4 * 1024 * 1024 * 1024
+LARGE_CAPACITY :: 64 * 1024 * 1024 * 1024
 LARGE_ALLOC_CHUNK :: 64 * 1024
 LARGE_GAP_CHUNK :: 4 * 1024
 SMALL_CAPACITY :: 128 * 1024
@@ -69,19 +69,33 @@ gap_buffer_destroy :: proc(b: ^Gap_Buffer) {
     }
 }
 
-gap_buffer_try_reserve :: proc(b: ^Gap_Buffer, bytes: int) {
-    if bytes < b.reserve do return
-    if b.text_length != 0 do return
-    new_bytes := bytes + 1024 * 1024 + LARGE_ALLOC_CHUNK - 1
+gap_buffer_try_reserve :: proc(b: ^Gap_Buffer, bytes: int) -> bool {
+    if bytes <= b.reserve do return true
+    new_bytes := max(bytes, b.reserve + b.reserve / 2, b.reserve + 16 * 1024 * 1024)
+    if new_bytes < bytes do return false
     new_bytes = new_bytes & ~int(LARGE_ALLOC_CHUNK - 1)
+    if new_bytes < bytes {
+        new_bytes += LARGE_ALLOC_CHUNK
+    }
     ptr, ok := virtual_reserve(new_bytes)
-    if !ok do return
+    if !ok do return false
+
+    physical_len := b.text_length + b.gap_len
+    need_commit := (physical_len + LARGE_ALLOC_CHUNK - 1) & ~int(LARGE_ALLOC_CHUNK - 1)
+    if need_commit > new_bytes do need_commit = new_bytes
+    if need_commit > 0 && !virtual_commit(ptr, 0, need_commit) {
+        virtual_release(ptr)
+        return false
+    }
+    if physical_len > 0 {
+        mem.copy(rawptr(uintptr(ptr)), rawptr(uintptr(b.text)), physical_len)
+    }
+
     virtual_release(b.text)
     b.text = ptr
     b.reserve = new_bytes
-    b.commit = 0
-    b.gap_off = 0
-    b.gap_len = 0
+    b.commit = need_commit
+    return true
 }
 
 gap_buffer_len :: proc(b: ^Gap_Buffer) -> int {
@@ -123,13 +137,19 @@ gap_buffer_delete_text :: proc(b: ^Gap_Buffer, delete: int) {
     b.text_length -= delete
 }
 
-gap_buffer_enlarge_gap :: proc(b: ^Gap_Buffer, len: int) {
+gap_buffer_enlarge_gap :: proc(b: ^Gap_Buffer, len: int) -> bool {
     gap_chunk := gb_gap_chunk(b)
     alloc_chunk := gb_alloc_chunk(b)
     gap_len_old := b.gap_len
-    gap_len_new := (len + gap_chunk + gap_chunk - 1) & ~int(gap_chunk - 1)
+    if len > max(int) - gap_chunk do return false
+    gap_len_new := (len + gap_chunk - 1) & ~int(gap_chunk - 1)
     max_gap := b.reserve - b.text_length
-    if gap_len_new > max_gap do gap_len_new = max_gap
+    if gap_len_new > max_gap {
+        if !gap_buffer_try_reserve(b, b.text_length + gap_len_new + gap_chunk) do return false
+        max_gap = b.reserve - b.text_length
+        if gap_len_new > max_gap do gap_len_new = max_gap
+        if gap_len_new < len do return false
+    }
 
     bytes_old := b.commit
     bytes_new := b.text_length + gap_len_new
@@ -139,7 +159,7 @@ gap_buffer_enlarge_gap :: proc(b: ^Gap_Buffer, len: int) {
         if bytes_new_r > b.reserve do bytes_new_r = b.reserve
         if bytes_new_r > bytes_old {
             if !virtual_commit(b.text, bytes_old, bytes_new_r - bytes_old) {
-                return
+                return false
             }
             b.commit = bytes_new_r
         }
@@ -154,13 +174,48 @@ gap_buffer_enlarge_gap :: proc(b: ^Gap_Buffer, len: int) {
         )
     }
     b.gap_len = gap_len_new
+    return true
 }
 
-gap_buffer_allocate_gap :: proc(b: ^Gap_Buffer, off: int, len: int, delete: int) -> []u8 {
+gap_buffer_ensure_edit :: proc(b: ^Gap_Buffer, off: int, len: int, delete: int) -> bool {
     o := off
     if o > b.text_length do o = b.text_length
+    if o < 0 do o = 0
     d := delete
+    if d < 0 do d = 0
     if d > b.text_length - o do d = b.text_length - o
+    if len < 0 do return false
+
+    final_text := b.text_length - d + len
+    if final_text < b.text_length - d do return false
+    gap_chunk := gb_gap_chunk(b)
+    needed_gap := len
+    if b.gap_len + d > needed_gap do needed_gap = b.gap_len + d
+    if needed_gap + gap_chunk < needed_gap do return false
+    needed_gap += gap_chunk
+
+    physical_needed := final_text + needed_gap
+    if physical_needed > b.reserve && !gap_buffer_try_reserve(b, physical_needed) do return false
+
+    alloc_chunk := gb_alloc_chunk(b)
+    commit_needed := (physical_needed + alloc_chunk - 1) & ~int(alloc_chunk - 1)
+    if commit_needed > b.reserve do commit_needed = b.reserve
+    if commit_needed > b.commit {
+        if !virtual_commit(b.text, b.commit, commit_needed - b.commit) do return false
+        b.commit = commit_needed
+    }
+    return true
+}
+
+gap_buffer_allocate_gap :: proc(b: ^Gap_Buffer, off: int, len: int, delete: int) -> ([]u8, bool) {
+    o := off
+    if o > b.text_length do o = b.text_length
+    if o < 0 do o = 0
+    d := delete
+    if d < 0 do d = 0
+    if d > b.text_length - o do d = b.text_length - o
+
+    if !gap_buffer_ensure_edit(b, o, len, d) do return nil, false
 
     if o != b.gap_off {
         gap_buffer_move_gap(b, o)
@@ -169,10 +224,10 @@ gap_buffer_allocate_gap :: proc(b: ^Gap_Buffer, off: int, len: int, delete: int)
         gap_buffer_delete_text(b, d)
     }
     if len > b.gap_len {
-        gap_buffer_enlarge_gap(b, len)
+        if !gap_buffer_enlarge_gap(b, len) do return nil, false
     }
     gap_buffer_bump_generation(b)
-    return (cast([^]u8)(uintptr(b.text) + uintptr(b.gap_off)))[:b.gap_len]
+    return (cast([^]u8)(uintptr(b.text) + uintptr(b.gap_off)))[:b.gap_len], true
 }
 
 gap_buffer_commit_gap :: proc(b: ^Gap_Buffer, len: int) {
@@ -181,15 +236,17 @@ gap_buffer_commit_gap :: proc(b: ^Gap_Buffer, len: int) {
     b.gap_len -= len
 }
 
-gap_buffer_replace :: proc(b: ^Gap_Buffer, start: int, end: int, src: []u8) {
+gap_buffer_replace :: proc(b: ^Gap_Buffer, start: int, end: int, src: []u8) -> bool {
     del := end - start
     if del < 0 do del = 0
-    gap := gap_buffer_allocate_gap(b, start, len(src), del)
+    gap, ok := gap_buffer_allocate_gap(b, start, len(src), del)
+    if !ok do return false
     n := min(len(gap), len(src))
     if n > 0 {
         copy(gap[:n], src[:n])
     }
     gap_buffer_commit_gap(b, n)
+    return n == len(src)
 }
 
 gap_buffer_clear :: proc(b: ^Gap_Buffer) {
