@@ -1,6 +1,6 @@
 # 命令面板对照集
 
-- `commands.tsv`：60 条命令，列依次为 `id`、`title`、`keywords`（用于打分的中英文别名）。其中 51 条是 `src/gui/commands.odin` 实际注册的命令，另外 9 条取自任务参考列表（拆分、在文件中替换等，仅用于语料规模对照）。
+- `commands.tsv`：60 条命令，列依次为 `id`、`title`、`keywords`（用于打分的中英文别名）。其中 51 条是编写对照集时 `src/gui/commands.odin` 实际注册的命令（后续注册表新增菜单栏开关），另外 9 条取自任务参考列表（拆分、在文件中替换等，仅用于语料规模对照）。
 - `queries.tsv`：67 条人工标注查询，列依次为 `query`、`expected_id`（期望排在首位的命令）。
 - `files.txt`：仓库按 `.gitignore` 过滤后的文件快照（830 条），由 `./build/quick_bench.exe --dump-files . > testdata/command-palette/files.txt` 生成。
 - `file_queries.tsv`：34 条人工标注查询，列依次为 `query`、`expected_paths`（`|` 分隔，表示任一相关文件都算命中）。

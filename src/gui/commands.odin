@@ -77,6 +77,7 @@ Command_Id :: enum u8 {
     CopyRelativePath,
     OpenInTerminal,
     RevealInExplorer,
+    ToggleMenuBar,
     About,
 }
 
@@ -243,6 +244,12 @@ cmd_copy_path :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) { gui_copy_current_path(g, ui, 
 cmd_copy_relative_path :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) { gui_copy_current_path(g, ui, true) }
 cmd_open_in_terminal :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) { _ = ui; gui_open_in_terminal(g) }
 cmd_reveal_in_explorer :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) { _ = ui; gui_reveal_in_explorer(g) }
+cmd_toggle_menu_bar :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
+    _ = ui
+    g.menu_visible = !g.menu_visible
+    if !g.menu_visible do g.menu_open = .None
+    set_status(g, g.menu_visible ? "Menu bar shown" : "Menu bar hidden")
+}
 cmd_about :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     _ = ui
     g.menu_open = .None
@@ -300,6 +307,7 @@ ALL_COMMANDS := [?]Command{
     {.CopyRelativePath, "copy_relative_path", "复制相对路径", "Copy Relative Path", "copy relative path 相对路径", .None, "", NO_SHORTCUT, NO_SHORTCUT, {.Has_File}, cmd_copy_relative_path},
     {.OpenInTerminal, "open_in_terminal", "在外部终端打开文件所在目录", "Open in External Terminal", "open in terminal", .None, "", NO_SHORTCUT, NO_SHORTCUT, {.Has_File}, cmd_open_in_terminal},
     {.RevealInExplorer, "reveal_in_explorer", "在文件资源管理器中显示", "Reveal in File Explorer", "reveal in explorer file manager", .None, "", NO_SHORTCUT, NO_SHORTCUT, {.Has_File}, cmd_reveal_in_explorer},
+    {.ToggleMenuBar, "toggle_menu_bar", "显示/隐藏菜单栏", "Toggle Menu Bar", "menu bar 菜单栏 显示 隐藏", .View, "切换菜单栏", NO_SHORTCUT, NO_SHORTCUT, {}, cmd_toggle_menu_bar},
     {.About, "about", "关于", "About", "about", .Help, "关于(A)", NO_SHORTCUT, NO_SHORTCUT, {}, cmd_about},
 }
 

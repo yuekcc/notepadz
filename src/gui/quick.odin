@@ -288,7 +288,7 @@ quick_panel_rect :: proc "contextless" (g: ^GUI) -> cui.CUI_Rect {
     if w > g.viewport.x - 80 do w = g.viewport.x - 40
     if w < 260 do w = g.viewport.x - 20
     x := (g.viewport.x - w) * 0.5
-    y := TITLE_H + MENU_H + 46
+    y := TITLE_H + menu_bar_height(g) + 46
     max_h := g.viewport.y - y - 80
     if max_h < 200 do max_h = g.viewport.y - y - 20
     if max_h < 120 do max_h = 120

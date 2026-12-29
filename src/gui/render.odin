@@ -53,6 +53,10 @@ menu_title :: proc "contextless" (menu: Menu_Kind) -> string {
     return ""
 }
 
+menu_bar_height :: proc "contextless" (g: ^GUI) -> f32 {
+    return g.menu_visible ? MENU_H : f32(0)
+}
+
 menu_kind_at :: proc "contextless" (i: int) -> Menu_Kind {
     return Menu_Kind(u8(i + 1))
 }
@@ -147,6 +151,7 @@ GUI :: struct {
     last_buffer_generation: u32,
     open_job: ^Open_Job,
     read_only: bool,
+    menu_visible: bool,
     project_root: [dynamic]u8,
     recent_files: [dynamic]string,
     encoding_action: Encoding_Action,
@@ -448,10 +453,11 @@ picker_panel_rect :: proc "contextless" (ui: ^cui.CUI_Ctx, g: ^GUI, kind: Picker
         w := vp.x - 80
         if w > 980 do w = 980
         if w < 280 do w = vp.x - 20
-        h := vp.y - TITLE_H - MENU_H - STATUS_H - 40
+        top := TITLE_H + menu_bar_height(g)
+        h := vp.y - top - STATUS_H - 40
         if h > 760 do h = 760
         if h < 160 do h = 160
-        return cui.CUI_Rect{(vp.x - w) * 0.5, TITLE_H + MENU_H + 10, w, h}
+        return cui.CUI_Rect{(vp.x - w) * 0.5, top + 10, w, h}
     case .Encoding:
         w := f32(200)
         h := f32(10) + f32(len(ENCODING_NAMES)) * PICKER_MENU_ROW_H + f32(8)
@@ -643,24 +649,26 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     }
 
     // menu bar
-    mb := cui.CUI_Rect{rect.x, rect.y + TITLE_H, rect.w, MENU_H}
-    cui.cui_draw_rect(ui, mb, cui.cui_corners_all(0), col.menu_bg)
-    for i in 0 ..< 4 {
-        mk := menu_kind_at(i)
-        tr := menu_title_rect(ui, mk, rect.w)
-        tr.x += rect.x
-        tr.y += rect.y
-        fg := col.menu_fg
-        if g.menu_open == mk {
-            cui.cui_draw_rect(ui, tr, cui.cui_corners_all(0), col.menu_sel)
-            fg = col.menu_sel_fg
+    if g.menu_visible {
+        mb := cui.CUI_Rect{rect.x, rect.y + TITLE_H, rect.w, MENU_H}
+        cui.cui_draw_rect(ui, mb, cui.cui_corners_all(0), col.menu_bg)
+        for i in 0 ..< 4 {
+            mk := menu_kind_at(i)
+            tr := menu_title_rect(ui, mk, rect.w)
+            tr.x += rect.x
+            tr.y += rect.y
+            fg := col.menu_fg
+            if g.menu_open == mk {
+                cui.cui_draw_rect(ui, tr, cui.cui_corners_all(0), col.menu_sel)
+                fg = col.menu_sel_fg
+            }
+            draw_text_lit(ui, cui.CUI_FONT_MEDIUM, MENU_FONT_SIZE, tr.x + 10, tr.y + 6, fg, menu_title(mk))
         }
-        draw_text_lit(ui, cui.CUI_FONT_MEDIUM, MENU_FONT_SIZE, tr.x + 10, tr.y + 6, fg, menu_title(mk))
     }
 
     // find bar
     if g.find_open {
-        fy := rect.y + TITLE_H + MENU_H
+        fy := rect.y + TITLE_H + menu_bar_height(g)
         fh := find_panel_height(g)
         fr := cui.CUI_Rect{rect.x, fy, rect.w, fh}
         cui.cui_draw_rect(ui, fr, cui.cui_corners_all(0), col.find_bg)
@@ -796,7 +804,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     }
 
     // open menu dropdown
-    if g.menu_open != .None {
+    if g.menu_visible && g.menu_open != .None {
         dr := menu_dropdown_rect(ui, g.menu_open, rect.w)
         dr.x += rect.x
         dr.y += rect.y

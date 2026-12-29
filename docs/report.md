@@ -146,7 +146,7 @@ GUI 只为可见逻辑行取高亮：使用跨帧复用的 `Highlighter` 配合 
 
 ### 2.7 快速输入与命令面板
 
-对照集在 `testdata/command-palette/`：60 条命令（实际注册 51 条 + 参考列表 9 条）、67 条命令查询、830 个按 `.gitignore` 枚举的仓库文件、34 条文件查询。基准脚本 `tools/bench-command-palette.sh`，语料说明见 `testdata/command-palette/README.md`。
+对照集在 `testdata/command-palette/`：60 条命令（编写对照集时实际注册 51 条 + 参考列表 9 条，后续新增“显示/隐藏菜单栏”未改对照集）、67 条命令查询、830 个按 `.gitignore` 枚举的仓库文件、34 条文件查询。基准脚本 `tools/bench-command-palette.sh`，语料说明见 `testdata/command-palette/README.md`。
 
 **(a) fuzzy 打分器与最近打开**：命令侧每查询对 60 条候选排序，文件侧对 830 条路径排序。
 
@@ -237,8 +237,8 @@ GUI 快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+Z 
 
 快速输入与命令注册表验收（隐藏窗口、CUI 输入注入）：
 
-- 命令注册表 `src/gui/commands.odin` 共 51 条命令；菜单项、快捷键与命令面板均从同一张表读取（id、标题、关键词、快捷键、可用条件、执行函数）。菜单中不可用命令置灰，快捷键执行前检查可用条件。
-- 快速输入自测：先 `printf 'b\na\nb\n' > build/quick_test.txt`，再运行 `./build/notepadz.exe --selftest-quick build/quick_test.txt`。依次经命令面板执行升序、删除重复行、转大写，再经转到行跳到第 2 行，切换只读后输入 `X`（应被忽略）再切回可写，保存；随后 Ctrl+Home 回到首行，再按 Ctrl+G 并直接回车，验证记住上次查询“2”可重新跳到第 2 行。实际输出 `cursor=0,1 read_only=false`，文件字节 `410a420a`（`A\nB\n`），`dirty=false`。
+- 命令注册表 `src/gui/commands.odin` 共 52 条命令；菜单项、快捷键与命令面板均从同一张表读取（id、标题、关键词、快捷键、可用条件、执行函数）。菜单中不可用命令置灰，快捷键执行前检查可用条件。菜单栏默认隐藏，可通过命令面板或视图菜单的“显示/隐藏菜单栏”切换；隐藏时编辑区、查找栏、快速输入和输入法定位上移 30 px。
+- 快速输入自测：先 `printf 'b\na\nb\n' > build/quick_test.txt`，再运行 `./build/notepadz.exe --selftest-quick build/quick_test.txt`。依次经命令面板执行升序、删除重复行、转大写，再经转到行跳到第 2 行，切换只读后输入 `X`（应被忽略）再切回可写，保存；随后 Ctrl+Home 回到首行，再按 Ctrl+G 并直接回车，验证记住上次查询“2”可重新跳到第 2 行；再经命令面板搜索“菜单栏”切换两次。实际输出 `cursor=0,1 read_only=false menu_visible=false`，文件字节 `410a420a`（`A\nB\n`），`dirty=false`。
 - 转到文件自测：在 `build/qt_dir/` 放置 `alpha.txt`（`alpha\n`）与 `beta.txt`（`beta\nmore\n`），运行 `./build/notepadz.exe --selftest-quick-file build/qt_dir/alpha.txt`，Ctrl+P 输入 `beta` 回车后打开 `build/qt_dir/beta.txt`，缓冲区为 `beta\nmore\n`。文件索引遵守根 `.gitignore`、嵌套 `.gitignore`、否定规则与目录规则（`odin test src/quick`）。
 - IME 候选窗跟随快速输入光标（`ime_caret_rect` 优先返回快速输入框位置）。
 
@@ -270,6 +270,7 @@ GUI 快捷键补充：Ctrl+P 转到文件、Ctrl+Shift+P 命令面板、Ctrl+G �
 8. JSONC 保留注释（见 2.7(b)）。
 9. 有选区时只作用于选区：行操作按选区覆盖的完整行处理，大小写/JSON 变换按精确选区字节；无选区时作用于全文。`格式化文件` 始终作用于全文，`格式化所选内容` 要求有选区。
 10. “转换为词首字母大写”只处理英文 ASCII 字母；非英文字符原样保留并作为词边界；英文单词在非字母数字、下划线及“小写后接大写”的驼峰处断词。
+11. 菜单栏默认不显示；可在命令面板搜索“显示/隐藏菜单栏”，或显示后从视图菜单的“切换菜单栏”重新隐藏。
 
 ## 5. 已知限制
 

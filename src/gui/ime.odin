@@ -123,7 +123,7 @@ ime_caret_rect :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) -> (x, y, w, h: f32, ok: bool)
         if m.width > inner_w - 4 do tx = inner_x + inner_w - 4 - m.width
         caret_x = tx + m.width + 2
     }
-    return caret_x, TITLE_H + MENU_H + f.y, 2, f.h, true
+    return caret_x, TITLE_H + menu_bar_height(g) + f.y, 2, f.h, true
 }
 
 ime_update :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {

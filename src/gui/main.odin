@@ -664,7 +664,7 @@ handle_picker :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool) -> 
 handle_find_click :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, x, y: f32) -> bool {
     if !g.find_open do return false
     vw := g.viewport.x
-    fy := TITLE_H + MENU_H
+    fy := TITLE_H + menu_bar_height(g)
     // fields
     f0 := find_field_rect(ui, vw, 0)
     f0.y += fy
@@ -971,7 +971,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     if clicked {
         handled_click := title_handled
         if !handled_click {
-            title_idx := menu_hit_title(ui, g.viewport.x, mx, my)
+            title_idx := g.menu_visible ? menu_hit_title(ui, g.viewport.x, mx, my) : -1
             if title_idx >= 0 {
                 mk := menu_kind_at(title_idx)
                 if g.menu_open == mk {
@@ -1423,7 +1423,8 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         g.cell_h = ROW_H
     }
     fh := find_panel_height(g)
-    g.editor_rect = cui.CUI_Rect{0, TITLE_H + MENU_H + fh, g.viewport.x, g.viewport.y - TITLE_H - MENU_H - fh - STATUS_H}
+    top := TITLE_H + menu_bar_height(g)
+    g.editor_rect = cui.CUI_Rect{0, top + fh, g.viewport.x, g.viewport.y - top - fh - STATUS_H}
     if g.editor_rect.h < 40 do g.editor_rect.h = 40
 
     cols := int((g.editor_rect.w - 2 * PAD_X) / g.cell_w)
@@ -1665,6 +1666,7 @@ main :: proc() {
     g.quick.query = make([dynamic]u8)
     g.quick.results = make([dynamic]Quick_Result)
     g.encoding_action = .Set
+    g.menu_visible = false
     g.opts = ec.Search_Options{}
     g.lang_auto = true
     ec.text_buffer_set_indent_with_tabs(&g.buf, false)
@@ -1852,7 +1854,27 @@ main :: proc() {
                 cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
             case 63:
                 cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 65:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 66:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
             case 68:
+                cui.cui_input_text(ui, "菜单栏")
+            case 70:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 71:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 73:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, true, cui.CUI_MOD_CTRL | cui.CUI_MOD_SHIFT)
+            case 74:
+                cui.cui_input_key(ui, cui.CUI_KEY_P, false, 0)
+            case 76:
+                cui.cui_input_text(ui, "菜单栏")
+            case 78:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 79:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 84:
                 cui.cui_app_quit(app)
             }
         }
@@ -1956,7 +1978,7 @@ main :: proc() {
         if selftest && frame > 40 {
             cui.cui_app_quit(app)
         }
-        if selftest_quick && frame > 70 {
+        if selftest_quick && frame > 90 {
             cui.cui_app_quit(app)
         }
         if selftest_quick_file && frame > 20 {
@@ -1967,9 +1989,9 @@ main :: proc() {
         ws, peak := process_memory()
         text_len := ec.text_buffer_length(&g.buf)
         ftxt := selftest_quick_file ? ec.text_buffer_flatten(&g.buf, context.temp_allocator) : nil
-        fmt.printfln("selftest frames=%d text_len=%d dirty=%v working_set_mb=%.2f peak_working_set_mb=%.2f cursor=%d,%d read_only=%v file=%s text=%q status=%.*s",
+        fmt.printfln("selftest frames=%d text_len=%d dirty=%v working_set_mb=%.2f peak_working_set_mb=%.2f cursor=%d,%d read_only=%v menu_visible=%v file=%s text=%q status=%.*s",
             frame, text_len, ec.text_buffer_is_dirty(&g.buf), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0),
-            ec.text_buffer_cursor_logical_pos(&g.buf).x, ec.text_buffer_cursor_logical_pos(&g.buf).y, g.read_only,
+            ec.text_buffer_cursor_logical_pos(&g.buf).x, ec.text_buffer_cursor_logical_pos(&g.buf).y, g.read_only, g.menu_visible,
             string(g.filename[:]), string(ftxt), g.status_len, raw_data(g.status_buf[:]))
     }
     ime_shutdown()
