@@ -1,5 +1,6 @@
 package main
 
+import "core:time"
 import cui "../cui"
 import ec "../edit_core"
 import hl "../highlight"
@@ -190,9 +191,8 @@ GUI :: struct {
     status_right_len: int,
     title_buf: [512]u8,
     title_len: int,
-    render_text: [dynamic]u8,
-    line_starts: [dynamic]int,
-    layout_dirty: bool,
+    read_scratch: [dynamic]u8,
+    hl_state: hl.Highlighter,
     rows: [dynamic]Row_Render,
     rows_len: int,
     sel_has: bool,
@@ -217,8 +217,12 @@ GUI :: struct {
     hl_cache: hl.Highlighter_Cache,
     hl_doc: hl.Doc,
     hl_lang_index: int,
+    hl_budget_left: int,
+    hl_frame_start: time.Tick,
+    hl_needs_frame: bool,
     last_cursor_offset: int,
     last_buffer_generation: u32,
+    open_job: ^Open_Job,
 }
 
 draw_text_bytes :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, x, y: f32, color: cui.CUI_Color, bytes: []u8) {

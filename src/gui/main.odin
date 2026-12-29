@@ -5,6 +5,8 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/windows"
+import "core:sync"
+import "core:thread"
 import "core:time"
 import cui "../cui"
 import data "../data"
@@ -174,9 +176,155 @@ update_status :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     if g.settings_invalid do rp = append_lit(rb, rp, " settings.json invalid")
     g.status_right_len = rp
     if rp < len(g.status_right_buf) do g.status_right_buf[rp] = 0
+
+    if job := g.open_job; job != nil {
+        done := sync.atomic_load_explicit(&job.progress_done, .Relaxed)
+        total := sync.atomic_load_explicit(&job.progress_total, .Relaxed)
+        s := fmt.bprintf(g.status_buf[:len(g.status_buf) - 1], "Opening %s ... %.1f / %.1f MB (Esc to cancel)", job.path, f64(done) / (1024.0 * 1024.0), f64(total) / (1024.0 * 1024.0))
+        g.status_len = len(s)
+        if g.status_len < len(g.status_buf) do g.status_buf[g.status_len] = 0
+        g.status_right_len = 0
+    }
+}
+
+ASYNC_OPEN_MIN_BYTES :: 32 * 1024 * 1024
+HIGHLIGHT_REPLAY_BUDGET_PER_FRAME :: 4096
+HIGHLIGHT_FRAME_REPLAY_MS :: 5.0
+
+Open_Job :: struct {
+    path: string,
+    thread: ^thread.Thread,
+    hwnd: windows.HWND,
+    progress_done: u64,
+    progress_total: u64,
+    cancel: u32,
+    done: u32,
+    ok: bool,
+    margin_enabled: bool,
+    auto_indent: bool,
+    trim_auto_whitespace: bool,
+    result: ec.Text_Buffer,
+}
+
+open_progress_cb :: proc(ctx: rawptr, done, total: u64) -> bool {
+    job := cast(^Open_Job)ctx
+    sync.atomic_store_explicit(&job.progress_done, done, .Relaxed)
+    sync.atomic_store_explicit(&job.progress_total, total, .Relaxed)
+    return sync.atomic_load_explicit(&job.cancel, .Acquire) == 0
+}
+
+open_worker_proc :: proc(data: rawptr) {
+    job := cast(^Open_Job)data
+    tb, ok := ec.text_buffer_new(false)
+    if !ok {
+        job.ok = false
+        sync.atomic_store_explicit(&job.done, 1, .Release)
+        if job.hwnd != nil do windows.PostMessageW(job.hwnd, 0, 0, 0)
+        return
+    }
+    ec.text_buffer_set_margin_enabled(&tb, job.margin_enabled)
+    ec.text_buffer_set_auto_indent(&tb, job.auto_indent)
+    ec.text_buffer_set_trim_auto_whitespace(&tb, job.trim_auto_whitespace)
+    ec.text_buffer_set_word_wrap(&tb, false)
+    ec.text_buffer_set_indent_with_tabs(&tb, false)
+    ec.text_buffer_set_tab_size(&tb, 4)
+
+    success := ec.text_buffer_read_file_path_cb(&tb, job.path, "", false, job, open_progress_cb)
+    if sync.atomic_load_explicit(&job.cancel, .Acquire) != 0 do success = false
+
+    if success {
+        job.result = tb
+        job.ok = true
+    } else {
+        ec.text_buffer_destroy(&tb)
+        job.ok = false
+    }
+    sync.atomic_store_explicit(&job.done, 1, .Release)
+    if job.hwnd != nil do windows.PostMessageW(job.hwnd, 0, 0, 0)
+}
+
+cancel_open_job_sync :: proc(g: ^GUI) {
+    job := g.open_job
+    if job == nil do return
+    sync.atomic_store_explicit(&job.cancel, 1, .Release)
+    if job.thread != nil do thread.destroy(job.thread)
+    if job.ok do ec.text_buffer_destroy(&job.result)
+    delete(job.path)
+    free(job)
+    g.open_job = nil
+    g.pending_text_len = 0
+}
+
+poll_open_job :: proc(g: ^GUI) -> bool {
+    job := g.open_job
+    if job == nil do return false
+    if sync.atomic_load_explicit(&job.done, .Acquire) == 0 do return true
+
+    thread.destroy(job.thread)
+    job.thread = nil
+    if job.ok {
+        old := g.buf
+        g.buf = job.result
+        job.result = old
+        ec.text_buffer_destroy(&job.result)
+
+        clear(&g.filename)
+        append(&g.filename, ..transmute([]u8)job.path)
+        g.has_file = true
+        g.lang_auto = true
+        g.lang_id = hl.language_id_for_path(job.path)
+        g.top_line = 0
+        g.h_scroll = 0
+        g.editor_cols = -1
+        hl.cache_clear(&g.hl_cache)
+        hl.highlighter_reset(&g.hl_state)
+        g.hl_lang_index = -2
+        set_status_fmt(g, "Opened %s", job.path)
+    } else {
+        cancelled := sync.atomic_load_explicit(&job.cancel, .Acquire) != 0
+        if cancelled {
+            set_status(g, "Open cancelled")
+        } else {
+            set_status_fmt(g, "Open failed: %s", job.path)
+        }
+    }
+    delete(job.path)
+    free(job)
+    g.open_job = nil
+    g.pending_text_len = 0
+    return false
 }
 
 gui_open_path :: proc(g: ^GUI, path: string) -> bool {
+    if g.open_job != nil do cancel_open_job_sync(g)
+
+    size64: i64 = 0
+    f, err := os.open(path, os.O_RDONLY)
+    if err != nil {
+        set_status_fmt(g, "Open failed: %s", path)
+        return false
+    }
+    sz, serr := os.file_size(f)
+    _ = os.close(f)
+    if serr == nil && sz > 0 do size64 = sz
+
+    if size64 >= ASYNC_OPEN_MIN_BYTES {
+        job := new(Open_Job)
+        job.path = strings.clone(path, context.allocator)
+        job.hwnd = cast(windows.HWND)cui.cui_app_native_window(g.app)
+        job.margin_enabled = g.buf.margin_enabled
+        job.auto_indent = g.buf.auto_indent
+        job.trim_auto_whitespace = g.buf.trim_auto_whitespace
+        job.thread = thread.create_and_start_with_data(rawptr(job), open_worker_proc)
+        if job.thread != nil {
+            g.open_job = job
+            set_status_fmt(g, "Opening %s", path)
+            return true
+        }
+        delete(job.path)
+        free(job)
+    }
+
     if !ec.text_buffer_read_file_path(&g.buf, path, "", false) {
         set_status_fmt(g, "Open failed: %s", path)
         return false
@@ -187,8 +335,11 @@ gui_open_path :: proc(g: ^GUI, path: string) -> bool {
     g.lang_auto = true
     g.lang_id = hl.language_id_for_path(path)
     g.top_line = 0
-    g.layout_dirty = true
+    g.h_scroll = 0
     g.editor_cols = -1
+    hl.cache_clear(&g.hl_cache)
+    hl.highlighter_reset(&g.hl_state)
+    g.hl_lang_index = -2
     set_status_fmt(g, "Opened %s", path)
     return true
 }
@@ -215,13 +366,17 @@ gui_save :: proc(g: ^GUI) {
 }
 
 gui_new_file :: proc(g: ^GUI) {
+    if g.open_job != nil do cancel_open_job_sync(g)
     if !ec.text_buffer_read_file_bytes(&g.buf, nil, "UTF-8", true) do return
     clear(&g.filename)
     g.has_file = false
     g.lang_auto = true
     g.lang_id = ""
     g.top_line = 0
-    g.layout_dirty = true
+    g.h_scroll = 0
+    hl.cache_clear(&g.hl_cache)
+    hl.highlighter_reset(&g.hl_state)
+    g.hl_lang_index = -2
     g.editor_cols = -1
     g.find_open = false
     g.replace_open = false
@@ -271,7 +426,6 @@ gui_find_next :: proc(g: ^GUI) {
 gui_replace_one :: proc(g: ^GUI) {
     if len(g.pattern) == 0 do return
     if ec.text_buffer_find_and_replace(&g.buf, string(g.pattern[:]), g.opts, g.replacement[:]) {
-        g.layout_dirty = true
         set_status(g, "Replaced")
     } else {
         set_status(g, "Search error")
@@ -281,7 +435,6 @@ gui_replace_one :: proc(g: ^GUI) {
 gui_replace_all :: proc(g: ^GUI) {
     if len(g.pattern) == 0 do return
     if ec.text_buffer_find_and_replace_all(&g.buf, string(g.pattern[:]), g.opts, g.replacement[:]) {
-        g.layout_dirty = true
         set_status(g, "Replaced all")
     } else {
         set_status(g, "Search error")
@@ -297,9 +450,6 @@ gui_copy_cut :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, do_delete: bool) {
     text := strings.clone_to_cstring(string(out[:]), context.temp_allocator)
     cui.cui_set_clipboard_text(ui, text)
     if len(out) > 0 do delete(out)
-    if do_delete {
-        g.layout_dirty = true
-    }
     set_status(g, do_delete ? "Cut" : "Copied")
 }
 
@@ -309,7 +459,6 @@ gui_paste :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     n := len(cs)
     if n == 0 do return
     ec.text_buffer_write_raw(&g.buf, (cast([^]u8)cs)[:n])
-    g.layout_dirty = true
     set_status(g, "Pasted")
 }
 
@@ -319,7 +468,6 @@ gui_undo_redo :: proc(g: ^GUI, redo: bool) {
     } else {
         ec.text_buffer_undo(&g.buf)
     }
-    g.layout_dirty = true
 }
 
 gui_do_find_action :: proc(g: ^GUI, action: int) {
@@ -341,6 +489,7 @@ gui_do_find_action :: proc(g: ^GUI, action: int) {
 main_gui: ^GUI
 
 gui_request_quit :: proc(g: ^GUI) {
+    if g.open_job != nil do cancel_open_job_sync(g)
     if ec.text_buffer_is_dirty(&g.buf) {
         g.menu_open = .None
         g.picker = .None
@@ -360,6 +509,7 @@ gui_quit_save_and_exit :: proc(g: ^GUI) {
 main_open_quit_prompt :: proc() -> bool {
     g := main_gui
     if g == nil do return false
+    if g.open_job != nil do cancel_open_job_sync(g)
     if !g.quit_prompt_open && !ec.text_buffer_is_dirty(&g.buf) do return false
     g.menu_open = .None
     g.picker = .None
@@ -498,7 +648,6 @@ handle_picker :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool) -> 
         for n in 1 ..= 8 {
             if in_rect(indent_size_rect(ui, g, n), mx, my) {
                 _ = ec.text_buffer_set_tab_size(&g.buf, ec.Coord(n))
-                g.layout_dirty = true
                 g.picker = .None
                 return true
             }
@@ -596,12 +745,9 @@ row_for_mouse :: proc(g: ^GUI, mx, my: f32) -> (row: ^Row_Render, col: int, ok: 
 }
 
 offset_for_row_col :: proc(g: ^GUI, row: ^Row_Render, target_col: int) -> int {
-    line_start := g.line_starts[row.logical_y]
-    line_end_raw := (row.logical_y + 1 < len(g.line_starts)) ? g.line_starts[row.logical_y + 1] : len(g.render_text)
-    content_end := line_end_raw
-    if content_end > line_start && g.render_text[content_end - 1] == '\n' do content_end -= 1
-    if content_end > line_start && g.render_text[content_end - 1] == '\r' do content_end -= 1
-    line := g.render_text[line_start:content_end]
+    lc := ec.text_buffer_line_cursor_at(&g.buf, ec.Coord(row.logical_y))
+    line, line_start, ok := ec.text_buffer_line_cursor_next(&g.buf, &lc, &g.read_scratch)
+    if !ok do return 0
     if row.seg_start >= len(line) do return line_start + row.seg_start
     seg := line[row.seg_start:min(row.seg_end, len(line))]
     tab_size := int(ec.text_buffer_tab_size(&g.buf))
@@ -692,7 +838,6 @@ process_pending_text :: proc(g: ^GUI) {
         return
     }
     ec.text_buffer_write_canon(&g.buf, filtered[:])
-    g.layout_dirty = true
 }
 
 remove_last_utf8_rune :: proc(field: ^[dynamic]u8) {
@@ -732,6 +877,9 @@ handle_titlebar_click :: proc(g: ^GUI, mx, my: f32) -> bool {
 }
 
 handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
+    poll_open_job(g)
+    if g.open_job != nil do cui.cui_request_redraw(ui)
+
     // viewport and mouse wheel
     g.viewport = cui.cui_viewport_size(ui)
     mouse := cui.cui_mouse_pos(ui)
@@ -812,7 +960,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     }
     g.pending_scroll = 0
 
-    process_pending_text(g)
+    if g.open_job == nil do process_pending_text(g)
 
     // mouse clicks
     mouse_down := cui.cui_mouse_down(ui, cui.CUI_MOUSE_LEFT)
@@ -860,7 +1008,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
                 }
             }
         }
-        if !handled_click {
+        if !handled_click && g.open_job == nil {
             if mx >= g.editor_rect.x && mx < g.editor_rect.x + g.editor_rect.w &&
                my >= g.editor_rect.y && my < g.editor_rect.y + g.editor_rect.h {
                 g.focus_field = 0
@@ -883,6 +1031,18 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
 
     if g.menu_open != .None && cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
         g.menu_open = .None
+        return
+    }
+
+    if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Q) {
+        gui_request_quit(g)
+        return
+    }
+    if g.open_job != nil {
+        if cui.cui_key_pressed(ui, cui.CUI_KEY_ESCAPE) {
+            sync.atomic_store_explicit(&g.open_job.cancel, 1, .Release)
+        }
+        g.pending_text_len = 0
         return
     }
 
@@ -930,9 +1090,6 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_T) {
         ec.text_buffer_set_overtype(&g.buf, !ec.text_buffer_is_overtype(&g.buf))
         set_status(g, ec.text_buffer_is_overtype(&g.buf) ? "Overtype" : "Insert")
-    } else if cui.cui_shortcut(ui, cui.CUI_MOD_PRIMARY, cui.CUI_KEY_Q) {
-        gui_request_quit(g)
-        return
     }
 
     // find field keys
@@ -1053,15 +1210,12 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     }
     if cui.cui_key_pressed(ui, cui.CUI_KEY_BACKSPACE) {
         ec.text_buffer_backspace_with_auto_unindent(&g.buf, ctrl ? .Word : .Grapheme)
-        g.layout_dirty = true
     }
     if cui.cui_key_pressed(ui, cui.CUI_KEY_DELETE) {
         ec.text_buffer_delete(&g.buf, ctrl ? .Word : .Grapheme, 1)
-        g.layout_dirty = true
     }
     if cui.cui_key_pressed(ui, cui.CUI_KEY_ENTER) {
         ec.text_buffer_write_canon(&g.buf, transmute([]u8)string("\n"))
-        g.layout_dirty = true
     }
     if cui.cui_key_pressed(ui, cui.CUI_KEY_TAB) {
         if shift {
@@ -1069,25 +1223,7 @@ handle_gui :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         } else {
             ec.text_buffer_indent_change(&g.buf, 1)
         }
-        g.layout_dirty = true
     }
-}
-
-rebuild_render_cache :: proc(g: ^GUI) {
-    clear(&g.render_text)
-    off := 0
-    for {
-        chunk := ec.text_buffer_read_forward(&g.buf, off)
-        if len(chunk) == 0 do break
-        append(&g.render_text, ..chunk)
-        off += len(chunk)
-    }
-    clear(&g.line_starts)
-    append(&g.line_starts, 0)
-    for i in 0 ..< len(g.render_text) {
-        if g.render_text[i] == '\n' do append(&g.line_starts, i + 1)
-    }
-    g.layout_dirty = false
 }
 
 next_row_slot :: proc(g: ^GUI, idx: int) -> ^Row_Render {
@@ -1194,50 +1330,73 @@ fill_row :: proc(g: ^GUI, row: ^Row_Render, line: []u8, line_start_doc: int, y: 
     }
 }
 
+gui_hl_parse_visible :: proc(g: ^GUI, y: int, out: ^[dynamic]hl.Highlight_Span) -> bool {
+    for {
+        if time.duration_milliseconds(time.tick_since(g.hl_frame_start)) >= HIGHLIGHT_FRAME_REPLAY_MS {
+            g.hl_budget_left = 0
+            return false
+        }
+        call_budget := min(g.hl_budget_left, 256)
+        parsed, rem := hl.cache_parse_line_budget(&g.hl_cache, &g.hl_state, y, out, call_budget)
+        g.hl_budget_left -= (call_budget - rem)
+        if parsed do return true
+        if g.hl_budget_left <= 0 do return false
+    }
+}
+
 build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool {
     if y, has := ec.text_buffer_take_highlight_damage(&g.buf); has {
         hl.cache_invalidate_from(&g.hl_cache, int(y))
+        if int(y) < g.hl_state.logical_pos_y {
+            hl.highlighter_reset(&g.hl_state)
+        }
     }
 
     lang_index := hl.language_index_for_id(g.lang_id)
     if lang_index != g.hl_lang_index {
         hl.cache_clear(&g.hl_cache)
         g.hl_lang_index = lang_index
+        if lang_index >= 0 {
+            hl.highlighter_set_entrypoint(&g.hl_state, hl.LANGUAGES[lang_index].entrypoint)
+        } else {
+            hl.highlighter_reset(&g.hl_state)
+        }
     }
 
     spans := make([dynamic]hl.Highlight_Span, context.temp_allocator)
     tokens := make([dynamic]Line_Token, context.temp_allocator)
 
-    h: hl.Highlighter
     hl_active := lang_index >= 0
-    if hl_active {
-        hl.highlighter_init(&h, g.hl_doc, hl.LANGUAGES[lang_index].entrypoint)
-        defer hl.highlighter_destroy(&h)
-    }
+    g.hl_needs_frame = false
 
     g.rows_len = 0
     cursor_seen := false
     g.cur_row_col = -1
+    lc := ec.text_buffer_line_cursor_at(&g.buf, ec.Coord(g.top_line))
     for y := g.top_line; y < logical_lines && g.rows_len < visible_rows; y += 1 {
-        line_start := g.line_starts[y]
-        line := line_content(g, y)
+        line, line_start, ok := ec.text_buffer_line_cursor_next(&g.buf, &lc, &g.read_scratch)
+        if !ok do break
 
         clear(&tokens)
         if hl_active {
-            hl.cache_parse_line(&g.hl_cache, &h, y, &spans)
-            for i := 0; i + 1 < len(spans); i += 1 {
-                if spans[i].kind == .Other do continue
-                start := spans[i].start - line_start
-                end := spans[i + 1].start - line_start
-                if start < 0 do start = 0
-                if end > len(line) do end = len(line)
-                if end > start {
-                    append(&tokens, Line_Token{start = start, end = end, kind = spans[i].kind})
+            parsed := gui_hl_parse_visible(g, y, &spans)
+            if parsed {
+                for i := 0; i + 1 < len(spans); i += 1 {
+                    if spans[i].kind == .Other do continue
+                    start := spans[i].start - line_start
+                    end := spans[i + 1].start - line_start
+                    if start < 0 do start = 0
+                    if end > len(line) do end = len(line)
+                    if end > start {
+                        append(&tokens, Line_Token{start = start, end = end, kind = spans[i].kind})
+                    }
                 }
+            } else {
+                g.hl_needs_frame = true
             }
         }
 
-        rows_in_line := line_visual_rows(g, y, wrap_col)
+        rows_in_line := line_visual_rows_of(g, line, wrap_col)
 
         for r in 0 ..< rows_in_line {
             if g.rows_len >= visible_rows do break
@@ -1272,17 +1431,14 @@ build_rows :: proc(g: ^GUI, logical_lines, visible_rows, wrap_col: int) -> bool 
     return cursor_seen
 }
 
-line_content :: proc(g: ^GUI, y: int) -> []u8 {
-    line_start := g.line_starts[y]
-    line_end_raw := (y + 1 < len(g.line_starts)) ? g.line_starts[y + 1] : len(g.render_text)
-    content_end := line_end_raw
-    if content_end > line_start && g.render_text[content_end - 1] == '\n' do content_end -= 1
-    if content_end > line_start && g.render_text[content_end - 1] == '\r' do content_end -= 1
-    return g.render_text[line_start:content_end]
+line_visual_rows :: proc(g: ^GUI, y: int, wrap_col: int) -> int {
+    lc := ec.text_buffer_line_cursor_at(&g.buf, ec.Coord(y))
+    line, _, ok := ec.text_buffer_line_cursor_next(&g.buf, &lc, &g.read_scratch)
+    if !ok do return 1
+    return line_visual_rows_of(g, line, wrap_col)
 }
 
-line_visual_rows :: proc(g: ^GUI, y: int, wrap_col: int) -> int {
-    line := line_content(g, y)
+line_visual_rows_of :: proc(g: ^GUI, line: []u8, wrap_col: int) -> int {
     if wrap_col <= 0 || len(line) == 0 do return 1
     sd := ec.Slice_Doc{data = line}
     cfg := ec.measurement_config_new(ec.doc_from_slice(&sd))
@@ -1316,9 +1472,8 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
     if code_cols < 2 do code_cols = 2
     wrap_col := g.wrap_enabled ? code_cols : 0
 
-    if g.layout_dirty || len(g.line_starts) == 0 {
-        rebuild_render_cache(g)
-    }
+    g.hl_budget_left = HIGHLIGHT_REPLAY_BUDGET_PER_FRAME
+    g.hl_frame_start = time.tick_now()
 
     g.sel_has = ec.text_buffer_has_selection(&g.buf)
     if g.sel_has {
@@ -1387,6 +1542,7 @@ prepare_rows :: proc(g: ^GUI, ui: ^cui.CUI_Ctx) {
         if g.h_scroll > max_scroll do g.h_scroll = max_scroll
         if g.h_scroll < 0 do g.h_scroll = 0
     }
+    if g.hl_needs_frame do cui.cui_request_redraw(ui)
     g.picker_selected = picker_selected_index(g)
     g.tabs_selected = ec.text_buffer_indent_with_tabs(&g.buf)
     g.tab_size = int(ec.text_buffer_tab_size(&g.buf))
@@ -1412,17 +1568,18 @@ process_memory :: proc() -> (working: u64, peak: u64) {
 }
 
 gui_destroy :: proc(g: ^GUI) {
+    if g.open_job != nil do cancel_open_job_sync(g)
     for i in 0 ..< len(g.rows) {
         delete(g.rows[i].display)
         delete(g.rows[i].tokens)
     }
     delete(g.rows)
-    delete(g.render_text)
-    delete(g.line_starts)
+    delete(g.read_scratch)
     delete(g.filename)
     delete(g.pattern)
     delete(g.replacement)
     hl.cache_destroy(&g.hl_cache)
+    hl.highlighter_destroy(&g.hl_state)
     ec.text_buffer_destroy(&g.buf)
     free(g)
 }
@@ -1478,6 +1635,7 @@ main :: proc() {
     g.colors = theme
     g.hl_cache = hl.cache_new()
     g.hl_doc = hl.Doc{ctx = rawptr(&g.buf), read_forward = hl_buf_read_forward}
+    hl.highlighter_init(&g.hl_state, g.hl_doc, 0)
     g.hl_lang_index = -1
     g.last_cursor_offset = -1
     settings, settings_ok := ec.settings_load()
@@ -1486,11 +1644,9 @@ main :: proc() {
     g.scroll_beyond_last_line = settings.scroll_beyond_last_line
     g.settings_invalid = !settings_ok
     g.wrap_enabled = true
-    g.layout_dirty = true
     g.editor_cols = -1
     g.rows = make([dynamic]Row_Render)
-    g.render_text = make([dynamic]u8)
-    g.line_starts = make([dynamic]int)
+    g.read_scratch = make([dynamic]u8)
     g.filename = make([dynamic]u8)
     g.pattern = make([dynamic]u8)
     g.replacement = make([dynamic]u8)
@@ -1599,26 +1755,28 @@ main :: proc() {
         _ = cui.cui_canvas_ex(ui, "edit_ui", cui.CUI_Size{kind = .FIXED, value = vp.x}, cui.CUI_Size{kind = .FIXED, value = vp.y}, paint_ui, &g, size_of(rawptr), &opts)
 
         if bench {
-            warm += 1
-            if warm == 4 {
-                cpu0 = process_cpu_ms()
-                wall0 = time.tick_now()
-            } else if warm > 4 {
-                total_frames += 1
-                if total_frames >= bench_frames {
-                    cpu1 := process_cpu_ms()
-                    wall_ms := time.duration_milliseconds(time.tick_diff(wall0, time.tick_now()))
-                    ws, peak := process_memory()
-                    fmt.printfln("bench frames=%d cpu_ms_per_frame=%.4f wall_ms_per_frame=%.4f working_set_mb=%.2f peak_working_set_mb=%.2f", total_frames, (cpu1 - cpu0) / f64(total_frames), wall_ms / f64(total_frames), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0))
-                    cui.cui_app_quit(app)
+            if g.open_job != nil {
+                warm = 0
+                cui.cui_request_redraw(ui)
+            } else {
+                warm += 1
+                if warm == 4 {
+                    cpu0 = process_cpu_ms()
+                    wall0 = time.tick_now()
+                } else if warm > 4 {
+                    total_frames += 1
+                    if total_frames >= bench_frames {
+                        cpu1 := process_cpu_ms()
+                        wall_ms := time.duration_milliseconds(time.tick_diff(wall0, time.tick_now()))
+                        ws, peak := process_memory()
+                        fmt.printfln("bench frames=%d cpu_ms_per_frame=%.4f wall_ms_per_frame=%.4f working_set_mb=%.2f peak_working_set_mb=%.2f", total_frames, (cpu1 - cpu0) / f64(total_frames), wall_ms / f64(total_frames), f64(ws) / (1024.0 * 1024.0), f64(peak) / (1024.0 * 1024.0))
+                        cui.cui_app_quit(app)
+                    }
                 }
             }
         }
         frame += 1
         if selftest && frame > 40 {
-            cui.cui_app_quit(app)
-        }
-        if bench && frame > bench_frames + 20 {
             cui.cui_app_quit(app)
         }
     }
