@@ -33,6 +33,7 @@ Quick_State :: struct {
     selected: int,
     scroll: int,
     dirty: bool,
+    replace_on_input: bool,
 }
 
 QUICK_ROW_H :: f32(30)
@@ -162,10 +163,25 @@ add_recent_file :: proc(g: ^GUI, path: string) {
     }
 }
 
+quick_store_last_query :: proc(g: ^GUI) {
+    idx := int(g.quick.mode)
+    if idx <= 0 || idx >= len(g.quick_last_query) do return
+    if len(g.quick_last_query[idx]) > 0 do delete(g.quick_last_query[idx])
+    g.quick_last_query[idx] = strings.clone(string(g.quick.query[:]))
+}
+
 open_quick :: proc(g: ^GUI, mode: Quick_Mode) {
     g.menu_open = .None
+    g.picker = .None
     g.quick.mode = mode
     clear(&g.quick.query)
+    idx := int(mode)
+    if idx > 0 && idx < len(g.quick_last_query) && len(g.quick_last_query[idx]) > 0 {
+        append(&g.quick.query, ..transmute([]u8)g.quick_last_query[idx])
+        g.quick.replace_on_input = true
+    } else {
+        g.quick.replace_on_input = false
+    }
     clear(&g.quick.results)
     g.quick.selected = 0
     g.quick.scroll = 0
@@ -176,12 +192,14 @@ open_quick :: proc(g: ^GUI, mode: Quick_Mode) {
 }
 
 close_quick :: proc(g: ^GUI) {
+    quick_store_last_query(g)
     g.quick.mode = .None
     clear(&g.quick.query)
     clear(&g.quick.results)
     g.quick.selected = 0
     g.quick.scroll = 0
     g.quick.dirty = false
+    g.quick.replace_on_input = false
     g.pending_text_len = 0
 }
 
@@ -199,8 +217,14 @@ quick_rebuild :: proc(g: ^GUI) {
         idxs := make([dynamic]int, context.temp_allocator)
         for &cmd in ALL_COMMANDS {
             if !command_available(g, &cmd) do continue
-            buf: [512]u8
+            buf: [768]u8
             pos := copy(buf[:], transmute([]u8)cmd.title)
+            if len(cmd.english) > 0 && pos < len(buf) - 1 {
+                buf[pos] = ' '
+                pos += 1
+                sn := min(len(cmd.english), len(buf) - pos)
+                pos += copy(buf[pos:], transmute([]u8)cmd.english[:sn])
+            }
             if len(cmd.keywords) > 0 && pos < len(buf) - 1 {
                 buf[pos] = ' '
                 pos += 1
@@ -353,6 +377,10 @@ quick_handle_input :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool
     if g.quick.mode == .None do return false
 
     if g.pending_text_len > 0 {
+        if g.quick.replace_on_input {
+            clear(&g.quick.query)
+            g.quick.replace_on_input = false
+        }
         for i in 0 ..< g.pending_text_len {
             c := g.pending_text[i]
             if c < 32 || c == 127 do continue
@@ -371,6 +399,7 @@ quick_handle_input :: proc(g: ^GUI, ui: ^cui.CUI_Ctx, mx, my: f32, clicked: bool
         return true
     }
     if cui.cui_key_pressed(ui, cui.CUI_KEY_BACKSPACE) {
+        g.quick.replace_on_input = false
         remove_last_utf8_rune(&g.quick.query)
         g.quick.dirty = true
         return true
@@ -493,6 +522,8 @@ quick_row_primary :: proc "contextless" (g: ^GUI, res: Quick_Result, mode: Quick
         if res.index >= 0 && res.index < len(ALL_COMMANDS) {
             cmd := &ALL_COMMANDS[res.index]
             quick_append_bytes(buf, &pos, transmute([]u8)cmd.title)
+            quick_append_bytes(buf, &pos, transmute([]u8)string("  "))
+            quick_append_bytes(buf, &pos, transmute([]u8)cmd.english)
         }
     case .Files:
         if g.file_index_loaded && res.index >= 0 && res.index < len(g.file_index.files) {

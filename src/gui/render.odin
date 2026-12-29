@@ -151,6 +151,7 @@ GUI :: struct {
     recent_files: [dynamic]string,
     encoding_action: Encoding_Action,
     quick: Quick_State,
+    quick_last_query: [4]string,
     file_index: qk.File_Index,
     file_index_loaded: bool,
     quick_index_ms: f64,

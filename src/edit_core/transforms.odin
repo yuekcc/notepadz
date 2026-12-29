@@ -229,6 +229,26 @@ text_buffer_delete_blank_lines :: proc(b: ^Text_Buffer, use_selection := true) -
 // ---------- 大小写 ----------
 
 @(private)
+ascii_is_letter :: proc(r: rune) -> bool {
+    return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+@(private)
+ascii_is_upper :: proc(r: rune) -> bool {
+    return r >= 'A' && r <= 'Z'
+}
+
+@(private)
+ascii_is_lower :: proc(r: rune) -> bool {
+    return r >= 'a' && r <= 'z'
+}
+
+@(private)
+ascii_is_digit :: proc(r: rune) -> bool {
+    return r >= '0' && r <= '9'
+}
+
+@(private)
 transform_case_bytes :: proc(src: []u8, kind: Case_Kind, out: ^[dynamic]u8) {
     boundary := true
     prev_lower := false
@@ -243,13 +263,11 @@ transform_case_bytes :: proc(src: []u8, kind: Case_Kind, out: ^[dynamic]u8) {
         case .Lower:
             mapped = unicode.to_lower(r)
         case .Title:
-            if unicode.is_letter(r) {
-                if boundary {
-                    mapped = unicode.to_title(r)
-                } else if prev_lower && unicode.is_upper(r) {
-                    mapped = unicode.to_title(r)
+            if ascii_is_letter(r) {
+                if boundary || (prev_lower && ascii_is_upper(r)) {
+                    mapped = ascii_is_lower(r) ? r - 32 : r
                 } else {
-                    mapped = unicode.to_lower(r)
+                    mapped = ascii_is_upper(r) ? r + 32 : r
                 }
             } else {
                 mapped = r
@@ -258,8 +276,8 @@ transform_case_bytes :: proc(src: []u8, kind: Case_Kind, out: ^[dynamic]u8) {
         buf, n := utf8.encode_rune(mapped)
         append(out, ..buf[:n])
         if kind == .Title {
-            if unicode.is_letter(r) || unicode.is_digit(r) {
-                prev_lower = unicode.is_lower(r) || unicode.is_digit(r)
+            if ascii_is_letter(r) || ascii_is_digit(r) {
+                prev_lower = ascii_is_lower(r) || ascii_is_digit(r)
                 boundary = false
             } else {
                 prev_lower = false

@@ -1548,6 +1548,9 @@ gui_destroy :: proc(g: ^GUI) {
     delete(g.recent_files)
     delete(g.quick.query)
     delete(g.quick.results)
+    for q in g.quick_last_query {
+        if len(q) > 0 do delete(q)
+    }
     quick_invalidate_index(g)
     hl.cache_destroy(&g.hl_cache)
     hl.highlighter_destroy(&g.hl_state)
@@ -1837,7 +1840,19 @@ main :: proc() {
                 cui.cui_input_key(ui, cui.CUI_KEY_S, true, cui.CUI_MOD_CTRL)
             case 54:
                 cui.cui_input_key(ui, cui.CUI_KEY_S, false, 0)
-            case 58:
+            case 56:
+                cui.cui_input_key(ui, cui.CUI_KEY_HOME, true, cui.CUI_MOD_CTRL)
+            case 57:
+                cui.cui_input_key(ui, cui.CUI_KEY_HOME, false, 0)
+            case 59:
+                cui.cui_input_key(ui, cui.CUI_KEY_G, true, cui.CUI_MOD_CTRL)
+            case 60:
+                cui.cui_input_key(ui, cui.CUI_KEY_G, false, 0)
+            case 62:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, true, 0)
+            case 63:
+                cui.cui_input_key(ui, cui.CUI_KEY_ENTER, false, 0)
+            case 68:
                 cui.cui_app_quit(app)
             }
         }
@@ -1941,7 +1956,7 @@ main :: proc() {
         if selftest && frame > 40 {
             cui.cui_app_quit(app)
         }
-        if selftest_quick && frame > 60 {
+        if selftest_quick && frame > 70 {
             cui.cui_app_quit(app)
         }
         if selftest_quick_file && frame > 20 {

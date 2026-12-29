@@ -114,7 +114,7 @@ test_transform_case_selection_and_landing :: proc(t: ^testing.T) {
     text_buffer_clear_selection(b)
     testing.expect(t, text_buffer_transform_case(b, .Title))
     got = text_buffer_flatten(b, context.temp_allocator)
-    testing.expectf(t, string(got) == "Hello_World FooBar 中文abc\n", "title %q", string(got))
+    testing.expectf(t, string(got) == "Hello_World FooBar 中文Abc\n", "title %q", string(got))
 }
 
 @(test)
