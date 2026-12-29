@@ -21,16 +21,16 @@
 
 Rust 原版测试：93 passed。
 
-Odin 测试：65 passed（`src/edit_core` 58 + `src/highlight` 7）。移植项：
+Odin 测试：74 passed（`src/edit_core` 65 + `src/highlight` 9）。移植与后续扩展项：
 
 | 模块 | 数量 | 说明 |
 |---|---:|---|
-| buffer | 33 | 逐项移植 `buffer/mod.rs` 的测试（撤销/重做、组合、折行、覆盖、替换、缩进、移动行、换行格式、autoIndent/trimAutoWhitespace、搜索无结果后编辑等） |
+| buffer / 行索引 / 读写 / 查找 | 40 | 移植 `buffer/mod.rs` 的测试（撤销/重做、组合、折行、覆盖、替换、缩进、移动行、换行格式、autoIndent/trimAutoWhitespace、搜索无结果后编辑等），另含多块行索引与跨 gap/随机编辑一致性、非空 gap buffer 扩容、窗口化查找跨窗口/跨 gap、流式读写各编码与 `write_file_bytes` 字节一致性、跨 4 MiB 代理对边界、跨 1 MiB CRLF 保存边界、原子覆盖保存、失败读取不清空原文档、多批次 Replace All 撤销重做往返 |
 | measurement | 17 | 折行、宽字符、Tab、分块、CRLF、视觉定位、折行 EOF lookahead |
 | navigation | 3 | 词移动、跨块换行、选区 |
 | utf8 | 2 | `Utf8Chars`、`utf8_decode_last` |
 | unicode | 1 | `graphemes_may_join` |
-| highlight | 7 | glob 匹配、文件关联、跨行状态、Markdown 内嵌语言、检查点缓存与失效、31 个语料 golden 对比 |
+| highlight | 9 | glob 匹配、文件关联、跨行状态、Markdown 内嵌语言、检查点缓存与失效、31 个语料 golden 对比，另含超长行跨 chunk 偏移对齐、分帧预算回放收敛与检查点抽稀压缩 |
 | settings | 1 | settings.json 解析（默认值、注释、非法值） |
 | UAX #29 | 1 | 官方 `GraphemeBreakTest-16.0.0.txt`，1093/1093 行通过 |
 
@@ -106,7 +106,7 @@ build/unicode-gen.exe --lang=odin --extended --line-breaks testdata/ucd.nounihan
 | `cui_code_editor`（C 基准） | 5.94 | 21.1 MB（固定 8 MB 缓冲） | 有撤销/重做；无折行；查找只支持字面量；无替换/正则；内置 9 种语言高亮；容量固定 |
 | 自绘 canvas + Odin 核心模型 | 0.52 | 28.1 MB | 折行、撤销/重做、查找替换（大小写/全词/正则）、30 种语言行级高亮、UTF-8/UTF-16/UTF-32/GB18030 读写、原生文件对话框 |
 
-选择自绘 canvas + 核心模型。代价：自己实现绘制、命中测试、输入处理和滚动；多约 7 MB 工作集（核心保存完整文档并带渲染缓存）。数据见上述基准运行输出。
+选择自绘 canvas + 核心模型。代价：自己实现绘制、命中测试、输入处理和滚动；多约 7 MB 工作集。后续优化已移除 GUI 的整文件渲染镜像，见 2.5 节末段。
 
 ### 2.5 语法高亮
 
@@ -125,7 +125,16 @@ odin build tools/lsh-gen -out:build/lsh-gen.exe -o:speed
 build/lsh-gen.exe third_party/lsh/definitions src/highlight/definitions.odin
 ```
 
-GUI 只为可见逻辑行取高亮：每帧用新的 `Highlighter` 配合 `Highlighter_Cache` 从最近检查点回放到目标行，编辑时按 `edit_core` 报告的变化行失效检查点。代价：代码量增加约 5000 行 Odin；在 `testdata/large_3mb.rs` 的 `--bench` 中整帧 CPU 仍在毫秒级（进程计时分辨率有限，多次测量在 0.3–1.3 ms/帧之间波动），工作集约 47 MB。
+GUI 只为可见逻辑行取高亮：使用跨帧复用的 `Highlighter` 配合 `Highlighter_Cache` 从最近检查点回放到目标行，编辑时按 `edit_core` 报告的变化行失效检查点，并在影响行早于高亮器当前行号时重置高亮器状态。
+
+大文件后续优化（同机实测，`--release`）：
+
+- gap buffer：大缓冲虚拟预留改为 64 GiB（按需提交物理页，预留本身不占 RAM）；`gap_buffer_try_reserve` 支持非空扩容，`replace`/`allocate_gap` 失败返回错误且不改文档，消除旧版 4 GiB 静默截断。保存改为写同目录临时文件后 `MoveFileExW` 原子替换。
+- 分块行索引（`src/edit_core/line_index.odin`）：按行首边界把文档切成目标 512 KiB 的块，只存每块 `{start_off, end_off, start_line, line_count}`（不存逐行偏移数组）。单块内部小编辑只统计插入/删除片段的换行数并原地更新块头，不扫块内文本；跨块改动按块 SIMD 重建。`goto_line_start` 对相邻 ±16 行用局部扫描、远跳用索引定位；`cursor_move_to_offset_internal` 前方 ≤1024 字节直接测量。65 KB 轨迹回放（51,509 操作）在本机为 39.8 ms（HEAD 基线 37.9 ms）。
+- 流式读写：打开用 4 MiB 块流式读入临时 `Text_Buffer`（非 UTF-8 处理跨块不完整编码单元与 UTF-16 高代理项），读入过程中不整份 flatten，成功后交换到文档；统计换行与 CRLF 复用行索引和 SSE2 扫描。≥32 MiB 文件在 GUI 由后台线程加载（状态栏显示进度，Esc 取消），窗口立即显示，主线程完成后再交换。
+- 查找与全部替换：字面量搜索用 SSE2 首尾字节过滤 + `memcmp` 比较（`#no_bounds_check`），直接在 gap buffer 上以 1 MiB 窗口搜索（跨窗口、跨 gap 重叠处理），交互式查找不再整份复制文档；正则查找在同一缓冲代内缓存一份连续文本。全部替换分两阶段：先在未修改的文档上收集全部匹配及替换结果，再按 ≤32 KiB 或 ≤512 项分批预构造撤销记录并一次性替换文档、重建一次行索引。110 MB 文本替换 100 万个匹配实测约 0.61 s，单次撤销/重做约 0.11 s。
+- 高亮预算与检查点上限：`cache_parse_line_budget` 每次调用限制回放行数，GUI 每帧共享 4096 行与 5 ms 回放预算（内部按 ≤256 行步进并检查耗时）；追赶到目标行之前的可见行先用默认色绘制并请求下一帧，已定位的可见行当帧正常着色。检查点按 `logical_pos_y` 排序、二分查找，超过 4096 个时抽稀保留一半。同时修复了超过 32 KiB 的单行跨 gap 时 `h.offset` 未对齐到换行导致后续行号与偏移错位的旧问题。
+- 实测（4,400,540,047 字节、36,070,002 逻辑行的合成 `.log`，默认 Plain Text，`--bench`）：HEAD 基线总耗时约 15.1 s（60 帧），工作集 8513.8 MB、峰值 12433.0 MB，且文档被截断到 4 GiB；优化后总耗时约 4.2 s（含后台打开与 120 帧渲染），工作集 4250.7 MB、峰值 4254.4 MB，字节与行数完整，末尾标记查找约 0.53 s，Ctrl+End 跳转亚毫秒。512 MiB Rust 文件（启用高亮）直接跳到第 500 万行时按每帧 5 ms 预算分帧追赶，追赶完成后 40 个可见行 span 与从头顺序解析结果完全一致。`testdata/large_3mb.rs` `--bench 300` 在本机 HEAD 为 0.365 ms/帧、63.4 MB 工作集，优化后同量级（约 0.2–0.4 ms/帧计时粒度波动、约 56 MB 工作集）。初始渲染与 selftest 第 35 帧截图与基线逐像素一致。
 
 ### 2.6 C ABI 绑定与最小窗口
 
