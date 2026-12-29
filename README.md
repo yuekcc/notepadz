@@ -41,9 +41,14 @@
 }
 ```
 
+## 主题
+
+界面与语法高亮配色由 `src/data/themes/light_modern.json` 定义，格式参考 VS Code 主题文件：`colors` 使用 VS Code 颜色键，`tokenColors` 按高亮类别作用域（如 `comment`、`keyword.control`）指定前景色。文件通过 `data` 包的 `#load` 内嵌到可执行文件，启动时解析一次；解析失败会报错退出。
+
 ## 目录
 
 - `src/edit_core/`：Odin 编辑核心库（缓冲区、光标与选区、Unicode 表、折行测量、撤销/重做、搜索替换、文件读写、设置解析），不依赖界面
+- `src/data/`：内嵌数据文件（`themes/light_modern.json` 等），通过 `#load` 编入二进制
 - `src/highlight/`：LSH 高亮运行时、检查点缓存、文件关联与生成的语言定义
 - `src/gui/`：CUI GUI（自绘编辑区、标题栏、输入法定位）
 - `src/cui/`：CUI 的 C ABI 绑定子集与编译期布局断言

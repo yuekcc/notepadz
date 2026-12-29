@@ -7,6 +7,7 @@ import "core:strings"
 import "core:sys/windows"
 import "core:time"
 import cui "../cui"
+import data "../data"
 import ec "../edit_core"
 import hl "../highlight"
 
@@ -1469,6 +1470,12 @@ main :: proc() {
         os.exit(1)
     }
     g.buf = bb
+    theme, theme_ok := theme_parse(data.THEME_LIGHT_MODERN)
+    if !theme_ok {
+        fmt.eprintln("failed to load theme: light_modern")
+        os.exit(1)
+    }
+    g.colors = theme
     g.hl_cache = hl.cache_new()
     g.hl_doc = hl.Doc{ctx = rawptr(&g.buf), read_forward = hl_buf_read_forward}
     g.hl_lang_index = -1

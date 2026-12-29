@@ -159,6 +159,7 @@ Row_Render :: struct {
 GUI :: struct {
     app: ^cui.CUI_App,
     buf: ec.Text_Buffer,
+    colors: Paint_Colors,
     filename: [dynamic]u8,
     has_file: bool,
     lang_id: string,
@@ -218,78 +219,6 @@ GUI :: struct {
     hl_lang_index: int,
     last_cursor_offset: int,
     last_buffer_generation: u32,
-}
-
-Paint_Colors :: struct {
-    bg, active_line, fg, secondary, muted: cui.CUI_Color,
-    line_no, line_no_active, selection, cursor: cui.CUI_Color,
-    menu_bg, menu_fg, menu_sel, menu_sel_fg: cui.CUI_Color,
-    menu_drop, menu_border, status_bg, status_fg: cui.CUI_Color,
-    find_bg, field_bg, field_border, border: cui.CUI_Color,
-    panel_bg, panel_border: cui.CUI_Color,
-    title_bg, title_fg, title_inactive, title_hover, title_close_hover, title_icon: cui.CUI_Color,
-    btn_bg, btn_hover, accent_hover: cui.CUI_Color,
-    syntax: [hl.HIGHLIGHT_KIND_COUNT]cui.CUI_Color,
-}
-
-paint_colors :: proc "contextless" (ui: ^cui.CUI_Ctx) -> Paint_Colors {
-    _ = ui
-    c: Paint_Colors
-    c.bg = cui.CUI_Color{0x16, 0x16, 0x17, 0xFF}
-    c.active_line = cui.CUI_Color{0x43, 0x44, 0x45, 0xFF}
-    c.fg = cui.CUI_Color{0xE6, 0xE6, 0xE6, 0xFF}
-    c.secondary = cui.CUI_Color{0xC8, 0xC8, 0xC8, 0xFF}
-    c.muted = cui.CUI_Color{0x8A, 0x8A, 0x8A, 0xFF}
-    c.line_no = cui.CUI_Color{0xA8, 0xA8, 0xA8, 0xFF}
-    c.line_no_active = cui.CUI_Color{0xE0, 0xE0, 0xE0, 0xFF}
-    c.selection = cui.CUI_Color{0x26, 0x4F, 0x78, 0xFF}
-    c.cursor = cui.CUI_Color{0xD4, 0xD4, 0xD4, 0xFF}
-    c.menu_bg = cui.CUI_Color{0x2D, 0x55, 0x6B, 0xFF}
-    c.menu_fg = cui.CUI_Color{0xF2, 0xF5, 0xF7, 0xFF}
-    c.menu_sel = cui.CUI_Color{0x8E, 0xC4, 0x3D, 0xFF}
-    c.menu_sel_fg = cui.CUI_Color{0x16, 0x16, 0x17, 0xFF}
-    c.menu_drop = cui.CUI_Color{0x46, 0x48, 0x48, 0xFF}
-    c.menu_border = cui.CUI_Color{0xB8, 0xB8, 0xB8, 0xFF}
-    c.status_bg = cui.CUI_Color{0x2D, 0x55, 0x6B, 0xFF}
-    c.status_fg = cui.CUI_Color{0xFF, 0xFF, 0xFF, 0xFF}
-    c.find_bg = cui.CUI_Color{0x24, 0x25, 0x26, 0xFF}
-    c.field_bg = cui.CUI_Color{0x16, 0x16, 0x17, 0xFF}
-    c.field_border = cui.CUI_Color{0x6A, 0x6A, 0x6A, 0xFF}
-    c.border = cui.CUI_Color{0x4A, 0x4A, 0x4A, 0xFF}
-    c.panel_bg = cui.CUI_Color{0x46, 0x48, 0x48, 0xFF}
-    c.panel_border = cui.CUI_Color{0xC8, 0xC8, 0xC8, 0xFF}
-    c.title_bg = cui.CUI_Color{0x22, 0x42, 0x53, 0xFF}
-    c.title_fg = cui.CUI_Color{0xE8, 0xEE, 0xF2, 0xFF}
-    c.title_inactive = cui.CUI_Color{0x93, 0xA6, 0xB0, 0xFF}
-    c.title_hover = cui.CUI_Color{0x38, 0x62, 0x79, 0xFF}
-    c.title_close_hover = cui.CUI_Color{0xC4, 0x2B, 0x1C, 0xFF}
-    c.title_icon = cui.CUI_Color{0xFF, 0xFF, 0xFF, 0xFF}
-    c.btn_bg = c.menu_drop
-    c.btn_hover = cui.CUI_Color{0x59, 0x5C, 0x5C, 0xFF}
-    c.accent_hover = cui.CUI_Color{0xA2, 0xD2, 0x58, 0xFF}
-    c.syntax[hl.Highlight_Kind.Other] = c.fg
-    c.syntax[hl.Highlight_Kind.Comment] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
-    c.syntax[hl.Highlight_Kind.Method] = cui.CUI_Color{0x82, 0xAA, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.String] = cui.CUI_Color{0x9E, 0xCE, 0x6A, 0xFF}
-    c.syntax[hl.Highlight_Kind.Variable] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.ConstantLanguage] = cui.CUI_Color{0xE0, 0x8A, 0x7A, 0xFF}
-    c.syntax[hl.Highlight_Kind.ConstantNumeric] = cui.CUI_Color{0xE5, 0xC0, 0x7B, 0xFF}
-    c.syntax[hl.Highlight_Kind.KeywordControl] = cui.CUI_Color{0xC6, 0x92, 0xEA, 0xFF}
-    c.syntax[hl.Highlight_Kind.KeywordOther] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.KeywordPreprocessor] = cui.CUI_Color{0xE0, 0x8A, 0x7A, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupBold] = c.fg
-    c.syntax[hl.Highlight_Kind.MarkupChanged] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupDeleted] = cui.CUI_Color{0xE0, 0x7A, 0x7A, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupHeading] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupInserted] = cui.CUI_Color{0x8B, 0xD4, 0x9A, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupItalic] = c.fg
-    c.syntax[hl.Highlight_Kind.MarkupLink] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupList] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.MarkupStrikethrough] = cui.CUI_Color{0x82, 0x8A, 0x96, 0xFF}
-    c.syntax[hl.Highlight_Kind.MetaHeader] = c.secondary
-    c.syntax[hl.Highlight_Kind.StorageAnnotation] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    c.syntax[hl.Highlight_Kind.StorageType] = cui.CUI_Color{0x7A, 0xC7, 0xFF, 0xFF}
-    return c
 }
 
 draw_text_bytes :: proc "contextless" (ui: ^cui.CUI_Ctx, font: i32, size: f32, x, y: f32, color: cui.CUI_Color, bytes: []u8) {
@@ -720,7 +649,7 @@ draw_title_icon :: proc "contextless" (ui: ^cui.CUI_Ctx, which: int, cx, cy: f32
 paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
     g_ptr := (cast(^rawptr)user)^
     g := cast(^GUI)g_ptr
-    col := paint_colors(ui)
+    col := g.colors
     cui.cui_draw_rect(ui, rect, cui.cui_corners_all(0), col.bg)
 
     // title bar
@@ -746,6 +675,7 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
         if hovered {
             if i == 2 {
                 bg = col.title_close_hover
+                fg = cui.CUI_Color{0xFF, 0xFF, 0xFF, 0xFF}
             } else {
                 bg = col.title_hover
             }
@@ -1016,13 +946,13 @@ paint_ui :: proc "c" (ui: ^cui.CUI_Ctx, rect: cui.CUI_Rect, user: rawptr) {
                     vis := picker_visible_rows(ui, g)
                     lr := picker_list_rect(ui, g)
                     track := cui.CUI_Rect{p.x + p.w - 16, lr.y + rect.y, 8, lr.h}
-                    cui.cui_draw_rect(ui, track, cui.cui_corners_all(0), cui.CUI_Color{0x2A, 0x2C, 0x2C, 0xFF})
+                    cui.cui_draw_rect(ui, track, cui.cui_corners_all(0), col.scroll_track)
                     thumb_h := lr.h * f32(vis) / f32(total)
                     if thumb_h < 24 do thumb_h = 24
                     frac := f32(g.picker_scroll) / f32(max_scroll)
                     thumb_y := track.y + (track.h - thumb_h) * frac
                     thumb := cui.CUI_Rect{track.x, thumb_y, track.w, thumb_h}
-                    cui.cui_draw_rect(ui, thumb, cui.cui_corners_all(0), cui.CUI_Color{0xD0, 0xD0, 0xD0, 0xFF})
+                    cui.cui_draw_rect(ui, thumb, cui.cui_corners_all(0), col.scroll_thumb)
                 }
             }
         }
